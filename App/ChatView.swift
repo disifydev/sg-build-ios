@@ -131,7 +131,7 @@ struct ChatView: View {
                 }
             }
         }
-        .screenBackground(store.wall)
+        .chatBackground(store.wall)
         .onAppear {
             store.markRead(convId)
             // подсказка о переводе — один раз, при первом входе в иностранный чат

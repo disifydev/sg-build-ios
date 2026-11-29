@@ -6,6 +6,7 @@ struct ChatsView: View {
     @State private var q = ""
     @State private var folderSheetFor: String?
     @State private var showArchive = false
+    @State private var showFolders = false
     @State private var found: [SearchItem] = []
     @State private var deleting: Conversation?
 
@@ -37,6 +38,15 @@ struct ChatsView: View {
         store.state.conversations.filter { $0.isArchived }.sorted { lastDate($0) > lastDate($1) }
     }
 
+    /// Таб-бар прячется в режиме выбора и в открытой переписке или карточке клиента.
+    private var hideTabBar: Bool {
+        if store.chatSelecting { return true }
+        switch store.chatsPath.last {
+        case .chat?, .client?: return true
+        default: return false
+        }
+    }
+
     private func lastDate(_ c: Conversation) -> Date { c.last?.date ?? store.contact(c.contactId)?.first ?? .distantPast }
 
     private var title: String {
@@ -66,6 +76,8 @@ struct ChatsView: View {
             list
         }
         .screenBackground(store.wall)
+        .toolbar(.hidden, for: .navigationBar)
+        .toolbar(hideTabBar ? .hidden : .automatic, for: .tabBar)
         .overlay(alignment: .bottom) {
             if store.chatSelecting {
                 SelectionBar()
@@ -74,6 +86,11 @@ struct ChatsView: View {
         }
         .sheet(item: Binding(get: { folderSheetFor.map(IDBox.init) }, set: { folderSheetFor = $0?.id })) { box in
             FolderSheet(contactId: box.id)
+        }
+        // «Папки» из чатов открываются листом поверх чатов: закрыл и остался в чатах
+        .sheet(isPresented: $showFolders) {
+            FoldersView(onClose: { showFolders = false })
+                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $store.chatBatchFolderSheet) {
             BatchFolderSheet(convIds: store.chatSelected)
@@ -91,7 +108,7 @@ struct ChatsView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            PillButton(action: { store.tab = .profile; store.profilePath = [.folders] }) {
+            PillButton(action: { showFolders = true }) {
                 Image(systemName: "folder").font(.system(size: 16))
                 Text("Папки")
             }
@@ -331,7 +348,7 @@ struct ChatsView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .contentMargins(.top, 4, for: .scrollContent)
-        .contentMargins(.bottom, 110, for: .scrollContent)
+        .contentMargins(.bottom, 24, for: .scrollContent)
         .refreshable {
             // как в Telegram: потянуть список вниз — открыть скрытый архив
             if !archived.isEmpty { withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { showArchive = true } }

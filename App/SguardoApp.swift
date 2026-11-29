@@ -84,128 +84,62 @@ struct RootView: View {
     }
 }
 
+/// Пять вкладок системным `TabView`: на iOS 26 таб-бар сам становится плавающим Liquid Glass (линза, пружина).
 struct MainView: View {
     @Environment(Store.self) private var store
 
     var body: some View {
         @Bindable var store = store
-        ZStack(alignment: .bottom) {
-            Group {
-                switch store.tab {
-                case .chats:
-                    NavigationStack(path: $store.chatsPath) { ChatsView().destinations() }
-                case .today:
-                    NavigationStack(path: $store.todayPath) { TodayView().destinations() }
-                case .summary:
-                    NavigationStack(path: $store.summaryPath) { SummaryView().destinations() }
-                case .profile:
-                    NavigationStack(path: $store.profilePath) { ProfileView().destinations() }
-                }
-            }
-            if store.currentPathEmpty && !(store.tab == .chats && store.chatSelecting) {
-                TabBar()
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+        TabView(selection: $store.tab) {
+            NavigationStack(path: $store.summaryPath) { SummaryView().destinations() }
+                .tabItem { Label("Сводка", systemImage: "square.grid.2x2.fill") }
+                .tag(Tab.summary)
+            NavigationStack(path: $store.chatsPath) { ChatsView().destinations() }
+                .tabItem { Label("Чаты", systemImage: "bubble.left.fill") }
+                .badge(store.totalUnread)
+                .tag(Tab.chats)
+            NavigationStack(path: $store.schedulePath) { ScheduleView(root: true).destinations() }
+                .tabItem { Label("Расписание", systemImage: "calendar") }
+                .tag(Tab.schedule)
+            NavigationStack(path: $store.paymentsPath) { PaymentsView().destinations() }
+                .tabItem { Label("Оплаты", systemImage: "creditcard.fill") }
+                .tag(Tab.payments)
+            NavigationStack(path: $store.profilePath) { ProfileView().destinations() }
+                .tabItem { Label("Ещё", systemImage: "ellipsis.circle.fill") }
+                .tag(Tab.profile)
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: store.currentPathEmpty)
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: store.chatSelecting)
+        .tint(Pal.acc)
         .ignoresSafeArea(.keyboard, edges: .bottom)
     }
 }
 
 extension View {
+    /// Переходы внутри вкладки. У вложенных экранов своя шапка (стеклянные кнопки), системная панель скрыта;
+    /// в переписке и карточке клиента таб-бар прячется, как в Telegram.
     func destinations() -> some View {
         navigationDestination(for: Route.self) { route in
             Group {
                 switch route {
-                case .chat(let id): ChatView(convId: id)
-                case .client(let id): ClientView(contactId: id)
+                case .chat(let id): ChatView(convId: id).toolbar(.hidden, for: .tabBar)
+                case .client(let id): ClientView(contactId: id).toolbar(.hidden, for: .tabBar)
                 case .folders: FoldersView()
                 case .archive: ArchiveView()
-                case .schedule: ScheduleView()
+                case .schedule: ScheduleView(root: false)
                 case .lists: ListsView()
                 case .staff: StaffView()
                 case .partners: PartnerDestination()
                 case .partnerLead(let p, let k): PartnerLeadView(partner: p, lead: k)
+                case .clients: ClientsView()
+                case .billing: BillingView()
+                case .appearance: AppearanceView()
+                case .notifications: NotificationsView()
+                case .privacy: PrivacyView()
+                case .templates: TemplatesView()
+                case .devices: DevicesView()
+                case .channels: ChannelsView()
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-        }
-        .toolbar(.hidden, for: .navigationBar)
-    }
-}
-
-struct TabBar: View {
-    @Environment(Store.self) private var store
-    @Namespace private var ns
-
-    private let items: [(Tab, String, String)] = [
-        (.chats, "bubble.left", "Чаты"), (.today, "bell", "Сегодня"), (.summary, "chart.bar", "Сводка"), (.profile, "person", "Профиль"),
-    ]
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(items.indices, id: \.self) { i in
-                let item = items[i]
-                let on = store.tab == item.0
-                Button {
-                    if store.tab == item.0 {
-                        // повторное нажатие — к корню вкладки
-                        withAnimation { clearPath(item.0) }
-                    } else {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) { store.tab = item.0 }
-                    }
-                    haptic()
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: on ? item.1 + ".fill" : item.1)
-                            .font(.system(size: 21, weight: .regular))
-                            .frame(height: 26)
-                        Text(item.2).font(Typo.body(11, .medium))
-                    }
-                    .foregroundStyle(on ? Pal.acc : Pal.fg.opacity(0.82))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background {
-                        if on {
-                            Capsule().fill(Pal.fg.opacity(0.16))
-                                .overlay(Capsule().stroke(Pal.fg.opacity(0.25), lineWidth: 0.5))
-                                .matchedGeometryEffect(id: "tab", in: ns)
-                        }
-                    }
-                    .overlay(alignment: .top) { badge(item.0) }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("tab-" + item.0.rawValue)
-            }
-        }
-        .padding(4)
-        .frame(height: 64)
-        .glass(.bar, in: Capsule())
-        .padding(.horizontal, 20)
-        .padding(.bottom, 6)
-    }
-
-    @ViewBuilder private func badge(_ t: Tab) -> some View {
-        let n = t == .chats ? store.totalUnread : (t == .today ? store.openReminders.filter { $0.date < Date().addingTimeInterval(86400) }.count : 0)
-        if n > 0 {
-            Text(n > 99 ? "99+" : "\(n)")
-                .font(Typo.body(11, .semibold))
-                .foregroundStyle(t == .chats ? Pal.onAcc : Pal.ink)
-                .padding(.horizontal, 5)
-                .frame(minWidth: 18, minHeight: 18)
-                .background(Capsule().fill(t == .chats ? Pal.acc : Pal.rose))
-                .offset(x: 12, y: 4)
-                .transition(.scale.combined(with: .opacity))
-        }
-    }
-
-    private func clearPath(_ t: Tab) {
-        switch t {
-        case .chats: store.chatsPath = []
-        case .today: store.todayPath = []
-        case .summary: store.summaryPath = []
-        case .profile: store.profilePath = []
         }
     }
 }

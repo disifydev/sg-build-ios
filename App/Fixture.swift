@@ -61,7 +61,13 @@ enum Fixture {
                 Channel(id: "ch_telegram", type: "telegram", mode: "mtproto", name: "@disifydev", status: "connected", error: nil),
             ],
             folders: folders, contacts: contacts, conversations: convs,
-            deals: [Deal(id: "d1", contactId: "c5", productId: nil, amount: 5000, status: "paid", date: ago(5990), dueAt: nil)],
+            deals: [
+                Deal(id: "d1", contactId: "c5", productId: "p2", amount: 12000, status: "paid", date: ago(90), dueAt: nil),
+                Deal(id: "d2", contactId: "c1", productId: "p1", amount: 3500, status: "promised", date: ago(60 * 26), dueAt: ago(60 * 2)),
+                Deal(id: "d3", contactId: "c7", productId: "p4", amount: 2500, status: "promised", date: ago(60 * 5), dueAt: isoString(tomorrow10)),
+                Deal(id: "d4", contactId: "c3", productId: "p3", amount: 22000, status: "paid", date: ago(60 * 24 * 3), dueAt: nil),
+                Deal(id: "d5", contactId: "c0", productId: "p1", amount: 3500, status: "paid", date: ago(60 * 24 * 6), dueAt: nil),
+            ],
             reminders: [
                 Reminder(id: "r1", contactId: "c1", at: isoString(tomorrow10), text: "Проверить оплату", done: false),
                 Reminder(id: "r2", contactId: "c7", at: ago(120), text: "Напомнить про реквизиты", done: false),
@@ -71,6 +77,14 @@ enum Fixture {
                 Template(id: "t1", title: "Привет", text: "Здравствуйте! Спасибо, что написали. Подскажите, что вас интересует?"),
                 Template(id: "t2", title: "Реквизиты", text: "Отправляю реквизиты для оплаты. После оплаты пришлите, пожалуйста, скрин."),
             ])
+        s.state.products = [
+            Product(id: "p1", name: "Пробное занятие", price: 3500),
+            Product(id: "p2", name: "Абонемент на 4 занятия", price: 12000),
+            Product(id: "p3", name: "Абонемент на 8 занятий", price: 22000),
+            Product(id: "p4", name: "Консультация", price: 2500),
+        ]
+        PayBook.shared.seedDemo()
+        if ProcessInfo.processInfo.arguments.contains("-nopm") { PayBook.shared.methods = [] }
         s.user = User(id: "u1", workspaceId: "ws1", email: "demo@sguardo.ru", name: "Владелец", role: "owner", locale: "ru", tz: "Europe/Moscow", features: Features(outreach: false, partners: true))
         s.account = AccountInfo(name: "Владелец", email: "demo@sguardo.ru", role: "owner", plan: "business", status: "active", workspaceName: "Мой кабинет", paidUntil: nil, trialEndsAt: nil)
         // новые функции: закрепы, архив, классы, реакции, расписание, сотрудники, найденные оплаты
@@ -134,9 +148,17 @@ enum Fixture {
            let t = ThemeMode(rawValue: ProcessInfo.processInfo.arguments[i + 1]) { s.theme = t }
         if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-screen"), i + 1 < ProcessInfo.processInfo.arguments.count {
             switch ProcessInfo.processInfo.arguments[i + 1] {
-            case "today": s.tab = .today
-            case "summary": s.tab = .summary
-            case "profile": s.tab = .profile
+            case "today", "summary": s.tab = .summary
+            case "profile", "more": s.tab = .profile
+            case "schedule-tab": s.tab = .schedule
+            case "payments": s.tab = .payments
+            case "billing": s.tab = .profile; s.profilePath = [.billing]
+            case "clients": s.tab = .profile; s.profilePath = [.clients]
+            case "appearance": s.tab = .profile; s.profilePath = [.appearance]
+            case "notifications": s.tab = .profile; s.profilePath = [.notifications]
+            case "privacy": s.tab = .profile; s.profilePath = [.privacy]
+            case "templates": s.tab = .profile; s.profilePath = [.templates]
+            case "channels": s.tab = .profile; s.profilePath = [.channels]
             case "chat": s.chatsPath = [.chat("v1")]
             case "chat-tr", "chat-tr-sheet": s.chatsPath = [.chat("v4")]
             case "chats-folder": s.chatFolder = "f_talking"
@@ -153,7 +175,7 @@ enum Fixture {
             case "folders": s.tab = .profile; s.profilePath = [.folders]
             case "partners": s.tab = .profile; s.profilePath = [.partners]
             case "archive": s.chatsPath = [.archive]
-            case "schedule": s.tab = .profile; s.profilePath = [.schedule]
+            case "schedule": s.tab = .schedule
             case "lists": s.tab = .profile; s.profilePath = [.lists]
             case "staff": s.tab = .profile; s.profilePath = [.staff]
             case "light": s.theme = .light

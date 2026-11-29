@@ -26,8 +26,8 @@ struct Avatar: View {
         ZStack {
             Circle().fill(Color.avatar(hue: hue))
             Text(initials(name))
-                .font(Typo.display(size * 0.3))
-                .foregroundStyle(Pal.ink)
+                .font(Typo.body(size * 0.36, .semibold))
+                .foregroundStyle(Pal.ink.opacity(0.85))
             if let url, !url.isEmpty {
                 RemoteImage(raw: url, quiet: true)
                     .frame(width: size, height: size)
@@ -35,7 +35,6 @@ struct Avatar: View {
             }
         }
         .frame(width: size, height: size)
-        .overlay(Circle().stroke(Pal.fg.opacity(0.5), lineWidth: 0.6).blendMode(.overlay))
     }
 }
 
@@ -45,10 +44,10 @@ struct NetBadge: View {
         let n = NetInfo.of(net)
         Image(systemName: n.symbol)
             .font(.system(size: 9, weight: .bold))
-            .foregroundStyle(Pal.fg)
+            .foregroundStyle(.white)
             .frame(width: 20, height: 20)
             .background(Circle().fill(n.net == "instagram" ? AnyShapeStyle(LinearGradient(colors: [Color(hex: 0xF58529), Color(hex: 0xDD2A7B), Color(hex: 0x8134AF)], startPoint: .bottomLeading, endPoint: .topTrailing)) : AnyShapeStyle(n.color)))
-            .overlay(Circle().stroke(Color(hex: 0x1A1622), lineWidth: 2))
+            .overlay(Circle().stroke(Pal.bg, lineWidth: 2))
     }
 }
 
