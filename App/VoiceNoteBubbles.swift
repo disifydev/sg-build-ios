@@ -64,7 +64,7 @@ struct TranscribeButton: View {
                 .tgPill()
                 .overlay(Capsule().stroke(Pal.fg.opacity(expanded ? 0.55 : 0), lineWidth: 1))
         } else {
-            let fg: Color = out ? Pal.onAcc : Pal.fg
+            let fg: Color = out ? Pal.onBubOut : Pal.fg
             glyph(fg)
                 .frame(width: 38, height: 26)
                 .background(Capsule().fill(fg.opacity(expanded ? 0.26 : 0.13)))
@@ -266,7 +266,7 @@ struct AudioBubble: View {
     @State private var tr = TranscriptModel()
     @State private var wave: [Float] = []
 
-    private var fg: Color { out ? Pal.onAcc : Pal.fg }
+    private var fg: Color { out ? Pal.onBubOut : Pal.fg }
     private var curRate: Double { rateOverride ?? rate }
     private var transcript: Transcript? { message.transcript ?? store.transcripts[message.id] }
 
@@ -320,9 +320,9 @@ struct AudioBubble: View {
             Image(systemName: playing ? "pause.fill" : "play.fill")
                 .font(.system(size: 19, weight: .semibold))
                 .offset(x: playing ? 0 : 1.5)
-                .foregroundStyle(out ? Pal.acc : Pal.onAcc)
+                .foregroundStyle(Pal.onAcc)
                 .frame(width: 46, height: 46)
-                .background(Circle().fill(out ? Pal.onAcc : Pal.acc))
+                .background(Circle().fill(Pal.acc))
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(playing ? "Пауза" : "Слушать голосовое")
@@ -696,7 +696,7 @@ struct RoundNoteBubble: View {
     /// Расшифровка — отдельным пузырём под кругом, цвета как у текстовых пузырей.
     private func transcriptBubble(_ t: Transcript) -> some View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: out ? 18 : 6, bottomTrailingRadius: out ? 6 : 18, topTrailingRadius: 18, style: .continuous)
-        let fg: Color = out ? Pal.onAcc : Pal.fg
+        let fg: Color = out ? Pal.onBubOut : Pal.fg
         return Text(TranscriptModel.text(t))
             .font(Typo.body(15))
             .foregroundStyle(fg.opacity(t.text.isEmpty ? 0.6 : 1))
@@ -706,7 +706,7 @@ struct RoundNoteBubble: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background {
                 if out {
-                    shape.fill(Pal.acc)
+                    shape.fill(Pal.bubOut)
                 } else {
                     shape.fill(Pal.bubIn)
                         .overlay(shape.stroke(Pal.line, lineWidth: 0.5))

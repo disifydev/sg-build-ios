@@ -136,7 +136,7 @@ struct ProfileView: View {
     private var classesSummary: String {
         let c = store.classes.count, g = store.groups.count
         if c == 0 && g == 0 { return "" }
-        return ruCount(c, "класс", "класса", "классов") + (g > 0 ? " · " + ruCount(g, "группа", "группы", "групп") : "")
+        return "\(c + g)"
     }
 }
 

@@ -514,7 +514,7 @@ struct PrivacyView: View {
 
                     Cap("ИИ")
                     VStack(spacing: 0) {
-                        ToggleRow(first: true, icon: "sparkles", color: Pal.purple, title: "Перевод и расшифровка через ИИ",
+                        ToggleRow(first: true, icon: "sparkles", color: Pal.purple, title: "Перевод через ИИ",
                                   subtitle: "Текст и голосовые уходят ИИ-сервисам",
                                   isOn: Binding(get: { store.aiConsent == true }, set: { store.setAIConsent($0) }))
                     }
