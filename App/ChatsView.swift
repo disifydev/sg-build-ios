@@ -6,6 +6,7 @@ struct ChatsView: View {
     @State private var q = ""
     @State private var folderSheetFor: String?
     @State private var showArchive = false
+    @State private var showFolders = false
     @State private var found: [SearchItem] = []
     @State private var deleting: Conversation?
 
@@ -66,6 +67,8 @@ struct ChatsView: View {
             list
         }
         .screenBackground(store.wall)
+        .toolbar(.hidden, for: .navigationBar)
+        .toolbar(store.chatSelecting ? .hidden : .visible, for: .tabBar)
         .overlay(alignment: .bottom) {
             if store.chatSelecting {
                 SelectionBar()
@@ -74,6 +77,11 @@ struct ChatsView: View {
         }
         .sheet(item: Binding(get: { folderSheetFor.map(IDBox.init) }, set: { folderSheetFor = $0?.id })) { box in
             FolderSheet(contactId: box.id)
+        }
+        // «Папки» из чатов открываются листом поверх чатов: закрыл и остался в чатах
+        .sheet(isPresented: $showFolders) {
+            FoldersView(onClose: { showFolders = false })
+                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $store.chatBatchFolderSheet) {
             BatchFolderSheet(convIds: store.chatSelected)
@@ -91,7 +99,7 @@ struct ChatsView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            PillButton(action: { store.tab = .profile; store.profilePath = [.folders] }) {
+            PillButton(action: { showFolders = true }) {
                 Image(systemName: "folder").font(.system(size: 16))
                 Text("Папки")
             }
@@ -236,9 +244,9 @@ struct ChatsView: View {
 
     private var footerHint: String {
         if store.chatFolder != "all", let f = store.folder(store.chatFolder), f.id != store.baseFolder?.id {
-            return "Убрать из «\(f.name)» — свайп влево по чату. «Выбрать» сверху — сразу несколько чатов"
+            return "Убрать из «\(f.name)» или переложить в другую папку — свайп влево по чату. «Выбрать» сверху — сразу несколько чатов"
         }
-        return "Вправо по чату — закрепить, влево — без звука, архив, удалить. Удержание — папка и другие действия. Потяни список вниз — архив"
+        return "Вправо по чату — закрепить, влево — папка, без звука, архив, удалить. Потяни список вниз — архив"
     }
 
     private var list: some View {
@@ -331,7 +339,7 @@ struct ChatsView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .contentMargins(.top, 4, for: .scrollContent)
-        .contentMargins(.bottom, 110, for: .scrollContent)
+        .contentMargins(.bottom, 24, for: .scrollContent)
         .refreshable {
             // как в Telegram: потянуть список вниз — открыть скрытый архив
             if !archived.isEmpty { withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { showArchive = true } }
@@ -386,6 +394,13 @@ struct ChatsView: View {
             Label(conv.isMuted ? "Со звуком" : "Без звука", systemImage: conv.isMuted ? "bell.fill" : "bell.slash.fill")
         }
         .tint(Color(hex: 0xD98E2B))
+        // как в старой версии: папка прямо со свайпа, а в открытой папке ещё и «Убрать»
+        if store.chatFolder != "all" && store.canRemoveFromFolder(conv.contactId) {
+            Button { Task { await store.removeFromFolder(conv.contactId) } } label: { Label("Убрать", systemImage: "folder.badge.minus") }
+                .tint(Pal.rose)
+        }
+        Button { folderSheetFor = conv.contactId } label: { Label("Папка", systemImage: "folder.fill") }
+            .tint(Color(hex: 0x3E7CB1))
     }
 }
 

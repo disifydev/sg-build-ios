@@ -41,45 +41,71 @@ struct FindingCard: View {
 
 struct ScheduleView: View {
     @Environment(Store.self) private var store
+    /// Вкладка «Расписание» — большой заголовок и системная панель; из других мест — свой верх с «назад».
+    var root = false
     @State private var day = Calendar.current.startOfDay(for: Date())
     @State private var addOpen = false
     @State private var lessonOpen: Lesson?
 
+    private static let monthNames = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
+    private static let monthGen = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
+
     var body: some View {
         let list = store.lessons(on: day)
-        VStack(spacing: 0) {
-            TopBar(back: { store.pop() }, center: { EmptyView() }, trailing: {
-                CircleButton(system: "plus", iconSize: 18) { addOpen = true }
-            })
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Расписание").font(Typo.display(30)).tracking(-0.9).foregroundStyle(Pal.fg).padding(.horizontal, 4).padding(.top, 14)
-                    weekStrip.padding(.top, 14)
-                    HStack {
-                        Text(dayTitle(day)).font(Typo.display(17)).foregroundStyle(Pal.fg)
-                        Spacer()
-                        Text(ruCount(list.count, "занятие", "занятия", "занятий")).font(Typo.body(13)).foregroundStyle(Pal.fg2)
-                    }
-                    .padding(.horizontal, 4).padding(.top, 20).padding(.bottom, 10)
-                    if let e = store.lessonsError, list.isEmpty {
-                        EmptyNote(text: e)
-                    } else if list.isEmpty {
-                        VStack(spacing: 10) {
-                            Text("Свободный день").font(Typo.display(17)).foregroundStyle(Pal.fg)
-                            Text("Занятий нет. Нажми «+», чтобы добавить").font(Typo.body(14)).foregroundStyle(Pal.fg2)
-                        }
-                        .frame(maxWidth: .infinity).padding(.vertical, 28).glassRect(24)
-                    } else {
-                        LazyVStack(spacing: 8) {
-                            ForEach(list) { l in lessonRow(l) }
-                        }
-                    }
+        let content = ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(monthTitle).font(Typo.body(15, .semibold)).foregroundStyle(Pal.fg2)
+                    .padding(.horizontal, 16).padding(.top, root ? 0 : 8)
+                weekStrip.padding(.top, 8)
+                HStack {
+                    Text(dayTitle(day).uppercased()).font(Typo.body(13)).foregroundStyle(Pal.fg2)
+                    Spacer()
+                    Text(countLine(list)).font(Typo.body(13)).foregroundStyle(Pal.fg2)
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 40)
-                .animation(.spring(response: 0.35, dampingFraction: 0.85), value: day)
+                .padding(.horizontal, 16).padding(.top, 24).padding(.bottom, 8)
+                if let e = store.lessonsError, list.isEmpty {
+                    EmptyNote(text: e).card()
+                } else if list.isEmpty {
+                    VStack(spacing: 6) {
+                        Text("Свободный день").font(Typo.body(17, .semibold)).foregroundStyle(Pal.fg)
+                        Text("Занятий нет. Нажмите «+», чтобы добавить").font(Typo.body(15)).foregroundStyle(Pal.fg2)
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 28).card()
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(list.enumerated()), id: \.element.id) { i, l in lessonRow(l, first: i == 0) }
+                    }
+                    .card()
+                }
+                Color.clear.frame(height: 40)
             }
-            .refreshable { await store.loadLessons() }
+            .padding(.horizontal, 16)
+            .animation(.spring(response: 0.35, dampingFraction: 0.85), value: day)
+        }
+        .refreshable { await store.loadLessons() }
+
+        Group {
+            if root {
+                content
+                    .navigationTitle("Расписание")
+                    .navigationBarTitleDisplayMode(.large)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { goToday() } label: {
+                                Text("\(Calendar.current.component(.day, from: Date()))").font(Typo.body(15, .semibold)).monospacedDigit()
+                            }
+                            .accessibilityLabel("Сегодня")
+                        }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button { addOpen = true } label: { Image(systemName: "plus") }.accessibilityLabel("Добавить занятие")
+                        }
+                    }
+            } else {
+                VStack(spacing: 0) {
+                    ScreenHeader(title: "Расписание") { CircleButton(system: "plus", iconSize: 18) { addOpen = true } }
+                    content
+                }
+            }
         }
         .screenBackground(store.wall)
         .task { await store.loadLessons(week: day) }
@@ -90,9 +116,30 @@ struct ScheduleView: View {
         .sheet(item: $lessonOpen) { l in LessonSheet(lesson: l) }
     }
 
+    private var monthTitle: String {
+        let c = Calendar.current.dateComponents([.month, .year], from: day)
+        return Self.monthNames[max(0, (c.month ?? 1) - 1)] + " \(c.year ?? 2026)"
+    }
+
+    private func goToday() {
+        haptic()
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) { day = Calendar.current.startOfDay(for: Date()) }
+    }
+
+    private func shiftWeek(_ n: Int) {
+        haptic()
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+            day = Calendar.current.date(byAdding: .day, value: 7 * n, to: day) ?? day
+        }
+    }
+
     private var weekStrip: some View {
         let monday = Store.monday(of: day)
-        return HStack(spacing: 4) {
+        return HStack(spacing: 0) {
+            Button { shiftWeek(-1) } label: {
+                Image(systemName: "chevron.left").font(.system(size: 15, weight: .semibold)).foregroundStyle(Pal.fg2).frame(width: 24, height: 60)
+            }
+            .accessibilityLabel("Прошлая неделя")
             ForEach(0..<7, id: \.self) { i in
                 let d = Calendar.current.date(byAdding: .day, value: i, to: monday) ?? monday
                 let on = Calendar.current.isDate(d, inSameDayAs: day)
@@ -103,62 +150,74 @@ struct ScheduleView: View {
                     withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) { day = d }
                 } label: {
                     VStack(spacing: 3) {
-                        Text(Fmt.weekdays[Calendar.current.component(.weekday, from: d) - 1]).font(Typo.body(11, .medium))
-                        Text("\(Calendar.current.component(.day, from: d))").font(Typo.body(17, .semibold)).monospacedDigit()
-                        Circle().frame(width: 4, height: 4).opacity(has ? 0.7 : 0)
+                        Text(Fmt.weekdays[Calendar.current.component(.weekday, from: d) - 1]).font(Typo.body(12))
+                            .foregroundStyle(on ? Pal.onAcc.opacity(0.8) : Pal.fg2)
+                        Text("\(Calendar.current.component(.day, from: d))").font(Typo.body(20, on || today ? .bold : .regular)).monospacedDigit()
+                            .foregroundStyle(on ? Pal.onAcc : (today ? Pal.acc : Pal.fg))
+                        Circle().fill(on ? Pal.onAcc : Pal.fg).frame(width: 4, height: 4).opacity(has ? 0.8 : 0)
                     }
-                    .foregroundStyle(on ? Pal.onAcc : (today ? Pal.acc : Pal.fg))
-                    .frame(maxWidth: .infinity).frame(height: 60)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(on ? Pal.acc : .clear))
+                    .frame(maxWidth: .infinity).frame(height: 62)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(on ? Pal.acc : .clear))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle())
             }
+            Button { shiftWeek(1) } label: {
+                Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(Pal.fg2).frame(width: 24, height: 60)
+            }
+            .accessibilityLabel("Следующая неделя")
         }
-        .padding(6)
-        .glassRect(22)
         .gesture(DragGesture(minimumDistance: 30).onEnded { v in
             guard abs(v.translation.width) > abs(v.translation.height) else { return }
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                day = Calendar.current.date(byAdding: .day, value: v.translation.width < 0 ? 7 : -7, to: day) ?? day
-            }
+            shiftWeek(v.translation.width < 0 ? 1 : -1)
         })
-        .accessibilityHint("Смахни влево или вправо, чтобы сменить неделю")
+        .accessibilityHint("Смахните влево или вправо, чтобы сменить неделю")
     }
 
-    private func lessonRow(_ l: Lesson) -> some View {
+    private func lessonRow(_ l: Lesson, first: Bool) -> some View {
         let s = store.subject(of: l)
+        let past = l.end < Date()
         return Button { lessonOpen = l } label: {
-            HStack(spacing: 12) {
+            GroupRow(first: first, sep: 16) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(Fmt.hm(l.start)).font(Typo.body(16, .bold)).monospacedDigit().foregroundStyle(Pal.fg)
+                    Text(Fmt.hm(l.start)).font(Typo.body(17)).monospacedDigit().foregroundStyle(Pal.fg)
                     Text("\(l.minutes) мин").font(Typo.body(12)).foregroundStyle(Pal.fg2)
                 }
                 .frame(width: 54, alignment: .leading)
-                Capsule().fill(Color(css: s?.color ?? "#9CC3D3")).frame(width: 4)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(s?.name ?? "Занятие").font(Typo.body(15, .semibold)).foregroundStyle(Pal.fg)
-                    Text(store.name(store.contact(l.contactId))).font(Typo.body(13)).foregroundStyle(Pal.fg2)
+                Capsule().fill(Color(css: s?.color ?? "#5E9C98")).frame(width: 3, height: 38)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(store.name(store.contact(l.contactId))).font(Typo.body(17)).foregroundStyle(Pal.fg).lineLimit(1)
+                    Text(s?.name ?? "Занятие").font(Typo.body(13)).foregroundStyle(Pal.fg2).lineLimit(1)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
                 if l.seriesId != nil { Image(systemName: "repeat").font(.system(size: 12)).foregroundStyle(Pal.fg3) }
+                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Pal.fg3)
             }
-            .padding(12)
+            .padding(.vertical, 4)
+            .opacity(past ? 0.55 : 1)
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressStyle())
-        .glassRect(20)
+        .buttonStyle(RowPressStyle())
+    }
+
+    private func countLine(_ list: [Lesson]) -> String {
+        if list.isEmpty { return "" }
+        let mins = list.reduce(0) { $0 + $1.minutes }
+        let h = mins / 60, m = mins % 60
+        let dur = h > 0 ? "\(h) ч" + (m > 0 ? " \(m) мин" : "") : "\(m) мин"
+        return "\(list.count) · \(dur)"
     }
 
     private func dayTitle(_ d: Date) -> String {
         let names = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"]
-        let wd = names[Calendar.current.component(.weekday, from: d) - 1]
-        if Calendar.current.isDateInToday(d) { return "Сегодня, " + wd }
-        return wd.prefix(1).uppercased() + wd.dropFirst() + ", " + Fmt.dayLong(d)
+        let c = Calendar.current.dateComponents([.day, .month, .weekday], from: d)
+        let date = "\(c.day ?? 1) " + Self.monthGen[max(0, (c.month ?? 1) - 1)]
+        if Calendar.current.isDateInToday(d) { return "Сегодня, " + date }
+        if Calendar.current.isDateInTomorrow(d) { return "Завтра, " + date }
+        return names[(c.weekday ?? 1) - 1] + ", " + date
     }
 }
 
-/// Занятие: написать, изменить, перенести на завтра, отменить, удалить; для серии — «только это / это и следующие».
 struct LessonSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss

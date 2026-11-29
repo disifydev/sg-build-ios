@@ -1,6 +1,7 @@
 #!/bin/bash
 # Снимки для App Store на iPhone 17 Pro Max (1320×2868), светлая тема, демо-данные → tools/appstore.py
 set -e
+[ -f .simdead ] && { echo "симулятор не отвечает — промо-кадры пропущены"; exit 0; }
 BUNDLE_ID=${BUNDLE_ID:-dev.disify.batch}
 to() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 LIST=$(xcrun simctl list devices available)

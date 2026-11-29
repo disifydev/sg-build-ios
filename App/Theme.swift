@@ -1,8 +1,9 @@
 import SwiftUI
 import UIKit
 
-// Цвета сайта sguardo.ru: светлая тема — крем и бирюза, тёмная — глубокий бирюзовый.
-// Все токены динамические: меняются вместе с темой (Система / Светлая / Тёмная в Профиле).
+// Системная палитра iOS 26 (макет handoff-ios, IOS-AUDIT.md): светлая #F2F2F7 / белые ячейки,
+// тёмная настоящая чёрная #000 / #1C1C1E / #2C2C2E. Акцент Sguardo — тёмно-бирюзовый, в тёмной теме светлый.
+// Все токены динамические: меняются вместе с темой (Система / Светлая / Тёмная в «Оформлении»).
 func dyn(_ light: UInt32, _ dark: UInt32, _ la: CGFloat = 1, _ da: CGFloat = 1) -> Color {
     Color(UIColor { tc in
         let h = tc.userInterfaceStyle == .dark ? dark : light
@@ -12,29 +13,55 @@ func dyn(_ light: UInt32, _ dark: UInt32, _ la: CGFloat = 1, _ da: CGFloat = 1) 
 }
 
 enum Pal {
-    /// тёмный текст на пастельной заливке (метки, аватарки, значки) — в обеих темах
-    static let ink = Color(hex: 0x14211F)
-    /// текст на бирюзовой заливке (кнопки, свои сообщения, счётчики)
-    static let onAcc = dyn(0xF3EFE8, 0x0B2224)
-    static let fg = dyn(0x14211F, 0xE8E4DC)
-    static let fg2 = dyn(0x5F6D6A, 0x9AA6A3)
-    static let fg3 = dyn(0x8A9694, 0x6B7875)
-    static let acc = dyn(0x0F3D42, 0x9FD3CC)
+    /// тёмный текст на пастельной заливке (метки, аватарки) — в обеих темах
+    static let ink = Color(hex: 0x1C1C1E)
+    /// текст на акцентной заливке (кнопки, счётчики)
+    static let onAcc = dyn(0xFFFFFF, 0x0B2224)
+    /// label / secondaryLabel / tertiaryLabel
+    static let fg = dyn(0x000000, 0xFFFFFF)
+    static let fg2 = dyn(0x3C3C43, 0xEBEBF5, 0.6, 0.6)
+    static let fg3 = dyn(0x3C3C43, 0xEBEBF5, 0.3, 0.3)
+    static let acc = dyn(0x134A4F, 0x8FD3C9)
     static let wine = dyn(0x7B1419, 0xE8918F)
-    static let mint = dyn(0x86C7A6, 0x7FD1A8)
+    /// системные цвета iOS
+    static let mint = dyn(0x34C759, 0x30D158)
+    static let green = dyn(0x34C759, 0x30D158)
+    static let red = dyn(0xFF3B30, 0xFF453A)
+    static let orange = dyn(0xFF9500, 0xFF9F0A)
+    static let blue = dyn(0x007AFF, 0x0A84FF)
+    static let indigo = dyn(0x5856D6, 0x5E5CE6)
+    static let purple = dyn(0xAF52DE, 0xBF5AF2)
+    static let pink = dyn(0xFF2D55, 0xFF375F)
+    static let cyan = dyn(0x32ADE6, 0x64D2FF)
+    static let yellow = dyn(0xFFCC00, 0xFFD60A)
+    static let gray = dyn(0x8E8E93, 0x8E8E93)
+    /// пастель для меток и цветов папок
     static let rose = dyn(0xE59AA0, 0xEFA3A0)
     static let apricot = dyn(0xE2C06A, 0xE8C070)
     static let sky = dyn(0x9CC3D3, 0x8EC0D3)
     static let lav = dyn(0xB9A9DE, 0xB9A9DE)
     static let teal = dyn(0x8FD0C8, 0x9FD3CC)
-    static let danger = dyn(0xC4302B, 0xF08A84)
-    static let line = dyn(0x14211F, 0xFFFFFF, 0.1, 0.1)
-    static let page = dyn(0xECE6DC, 0x0C1213)
+    static let danger = dyn(0xFF3B30, 0xFF453A)
+    /// разделитель 0.5 pt
+    static let line = dyn(0x3C3C43, 0x545458, 0.2, 0.62)
+    /// фон экрана (сгруппированный)
+    static let page = dyn(0xF2F2F7, 0x000000)
+    /// фон простых списков (чаты): белый / чёрный
+    static let bg = dyn(0xFFFFFF, 0x000000)
+    /// ячейки и карточки
+    static let card = dyn(0xFFFFFF, 0x1C1C1E)
+    /// ячейки внутри листов (приподнятый фон)
+    static let card2 = dyn(0xFFFFFF, 0x2C2C2E)
+    /// поля ввода и дорожки (fill)
+    static let field = dyn(0x767680, 0x767680, 0.12, 0.24)
     static let chipOn = acc
-    /// входящее сообщение (без размытия — лента остаётся лёгкой)
-    static let bubIn = dyn(0xFFFFFF, 0x2A3637, 0.82, 0.92)
-    /// мягкая подложка внутри карточек и листов
-    static let fill = dyn(0x14211F, 0xFFFFFF, 0.06, 0.08)
+    /// входящее сообщение
+    static let bubIn = dyn(0xFFFFFF, 0x262628)
+    /// своё сообщение: светлая мята / тёмная бирюза, как в макете
+    static let bubOut = dyn(0xD4EFE9, 0x1E4A46)
+    static let onBubOut = dyn(0x000000, 0xFFFFFF)
+    /// мягкая подложка
+    static let fill = dyn(0x767680, 0x767680, 0.12, 0.24)
 
     /// Палитра меток и цветов папок (как в вебе).
     static let labelHex = ["#E2C06A", "#9CC3D3", "#B9A9DE", "#E9A37E", "#86C7A6", "#8FD0C8"]
@@ -71,28 +98,16 @@ extension Color {
     }
 }
 
+/// Шрифт системы (SF Pro на iPhone), как в макете: -apple-system. Onest/Unbounded больше не используются.
 enum Typo {
-    /// Unbounded — заголовки и цифры.
-    static func display(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
-        let name: String
-        switch weight {
-        case .bold, .heavy, .black: name = "Unbounded-Bold"
-        case .medium, .regular, .light: name = "Unbounded-Medium"
-        default: name = "Unbounded-SemiBold"
-        }
-        return .custom(name, size: size)
+    /// Заголовки и крупные цифры.
+    static func display(_ size: CGFloat, _ weight: Font.Weight = .bold) -> Font {
+        .system(size: size, weight: weight == .semibold ? .bold : weight)
     }
 
-    /// Onest — текст.
+    /// Текст.
     static func body(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        let name: String
-        switch weight {
-        case .bold, .heavy, .black: name = "Onest-Bold"
-        case .semibold: name = "Onest-SemiBold"
-        case .medium: name = "Onest-Medium"
-        default: name = "Onest-Regular"
-        }
-        return .custom(name, size: size)
+        .system(size: size, weight: weight)
     }
 }
 

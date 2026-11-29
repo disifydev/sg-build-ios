@@ -2,10 +2,15 @@ import SwiftUI
 import UIKit
 
 enum Wall: String, CaseIterable {
-    case eye, lake, night
+    case eye, sea, peach, lavender, lake, night
+    /// темы обоев чата в «Оформлении» (lake и night остались от старых версий)
+    static let themes: [Wall] = [.eye, .sea, .peach, .lavender]
     var title: String {
         switch self {
-        case .eye: return "Глаз"
+        case .eye: return "Классика"
+        case .sea: return "Море"
+        case .peach: return "Персик"
+        case .lavender: return "Лаванда"
         case .lake: return "Озеро"
         case .night: return "Ночь"
         }
@@ -110,18 +115,30 @@ enum EyeRenderer {
 /// Обои-пейзажи убраны; параметр wall оставлен ради совместимости.
 struct WallpaperView: View {
     let wall: Wall
-    var body: some View { Aurora() }
+    var body: some View { Aurora(wall: wall) }
 }
 
 struct Aurora: View {
+    var wall: Wall = .eye
+
+    /// Три пятна градиента: (светлая, тёмная) для каждой темы обоев.
+    private var tones: [(UInt32, UInt32)] {
+        switch wall {
+        case .sea: return [(0x9CC9E8, 0x16405C), (0xA8E0D8, 0x1C5456), (0xC9D8F2, 0x2A3560)]
+        case .peach: return [(0xF5C7A8, 0x603A28), (0xF2B5B0, 0x642228), (0xF7DDB0, 0x5A4420)]
+        case .lavender: return [(0xC9B8EE, 0x3A2D60), (0xE8B5D6, 0x5A2448), (0xB8C8F2, 0x26305A)]
+        default: return [(0x8CBAB4, 0x1C5456), (0xF2C6A8, 0x603A28), (0xE2AAAC, 0x642228)]
+        }
+    }
+
     var body: some View {
         GeometryReader { g in
             let w = g.size.width, h = g.size.height
             ZStack {
                 Pal.page
-                blob(dyn(0x8CBAB4, 0x1C5456, 0.6, 0.55), cx: 0, cy: 0, rx: 1.2 * w, ry: 0.55 * h, stop: 0.62)
-                blob(dyn(0xF2C6A8, 0x603A28, 0.55, 0.32), cx: 1.05 * w, cy: 0.35 * h, rx: 0.9 * w, ry: 0.5 * h, stop: 0.6)
-                blob(dyn(0xE2AAAC, 0x642228, 0.5, 0.36), cx: 0.4 * w, cy: 1.12 * h, rx: 1.1 * w, ry: 0.55 * h, stop: 0.62)
+                blob(dyn(tones[0].0, tones[0].1, 0.6, 0.55), cx: 0, cy: 0, rx: 1.2 * w, ry: 0.55 * h, stop: 0.62)
+                blob(dyn(tones[1].0, tones[1].1, 0.55, 0.32), cx: 1.05 * w, cy: 0.35 * h, rx: 0.9 * w, ry: 0.5 * h, stop: 0.6)
+                blob(dyn(tones[2].0, tones[2].1, 0.5, 0.36), cx: 0.4 * w, cy: 1.12 * h, rx: 1.1 * w, ry: 0.55 * h, stop: 0.62)
             }
             .drawingGroup()
         }
@@ -139,8 +156,13 @@ struct Aurora: View {
 }
 
 extension View {
-    /// Обои под экраном: каждый экран несёт их сам, поэтому переходы двигают экран целиком.
+    /// Фон экрана iOS 26: сгруппированный #F2F2F7 / #000. Каждый экран несёт его сам, поэтому переходы двигают экран целиком.
     func screenBackground(_ wall: Wall) -> some View {
+        background(Pal.page.ignoresSafeArea())
+    }
+
+    /// Обои переписки (мягкий градиент, как в макете чата).
+    func chatBackground(_ wall: Wall) -> some View {
         background(WallpaperView(wall: wall))
     }
 }

@@ -5,7 +5,8 @@ import UserNotifications
 import LocalAuthentication
 
 enum Phase { case launching, login, ready }
-enum Tab: String, CaseIterable { case chats, today, summary, profile }
+/// Вкладки по решению владелицы: Сводка, Чаты, Расписание, Оплаты, Ещё (не больше пяти по HIG). `profile` — «Ещё».
+enum Tab: String, CaseIterable { case summary, chats, schedule, payments, profile }
 
 enum Route: Hashable {
     case chat(String)          // id переписки
@@ -17,6 +18,14 @@ enum Route: Hashable {
     case schedule
     case lists
     case staff
+    case clients
+    case billing
+    case appearance
+    case notifications
+    case privacy
+    case templates
+    case devices
+    case channels
 }
 
 enum ThemeMode: String { case system, light, dark }
@@ -55,7 +64,8 @@ final class Store {
     var lastError: String?
     var tab: Tab = .chats
     var chatsPath: [Route] = []
-    var todayPath: [Route] = []
+    var schedulePath: [Route] = []
+    var paymentsPath: [Route] = []
     var summaryPath: [Route] = []
     var profilePath: [Route] = []
     var fullHistory: [String: [Message]] = [:]
@@ -101,6 +111,8 @@ final class Store {
 
     // локальные настройки
     var wall: Wall = Wall(rawValue: UserDefaults.standard.string(forKey: "wall") ?? "") ?? .eye
+    /// «Функции для репетиторов» в «Ещё»: nil — не выбирали (тогда включены у тех, у кого есть классы)
+    var tutorPref: Bool? = UserDefaults.standard.object(forKey: "tutor") as? Bool
     /// закреплённые чаты — с сервера (conversation.meta.pinned), видны на всех устройствах
     var pinned: Set<String> { Set(state.conversations.filter { $0.isPinned }.map(\.id)) }
     var hintOff: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "hintOff") ?? [])
@@ -246,7 +258,8 @@ final class Store {
         locked = false
         lastError = nil
         etag = nil
-        chatsPath = []; todayPath = []; summaryPath = []; profilePath = []
+        chatsPath = []; schedulePath = []; paymentsPath = []; summaryPath = []; profilePath = []
+        if !fixture { PayBook.shared.reset() }
         tab = .chats
         readTask?.cancel(); readTask = nil; pendingRead = []
         chatFolder = "all"; chatSelecting = false; chatSelected = []; chatBatchFolderSheet = false
@@ -818,7 +831,8 @@ final class Store {
         get {
             switch tab {
             case .chats: return chatsPath
-            case .today: return todayPath
+            case .schedule: return schedulePath
+            case .payments: return paymentsPath
             case .summary: return summaryPath
             case .profile: return profilePath
             }
@@ -826,7 +840,8 @@ final class Store {
         set {
             switch tab {
             case .chats: chatsPath = newValue
-            case .today: todayPath = newValue
+            case .schedule: schedulePath = newValue
+            case .payments: paymentsPath = newValue
             case .summary: summaryPath = newValue
             case .profile: profilePath = newValue
             }
@@ -836,7 +851,8 @@ final class Store {
     func open(_ route: Route) {
         switch tab {
         case .chats: chatsPath.append(route)
-        case .today: todayPath.append(route)
+        case .schedule: schedulePath.append(route)
+        case .payments: paymentsPath.append(route)
         case .summary: summaryPath.append(route)
         case .profile: profilePath.append(route)
         }
@@ -845,7 +861,8 @@ final class Store {
     func pop() {
         switch tab {
         case .chats: if !chatsPath.isEmpty { chatsPath.removeLast() }
-        case .today: if !todayPath.isEmpty { todayPath.removeLast() }
+        case .schedule: if !schedulePath.isEmpty { schedulePath.removeLast() }
+        case .payments: if !paymentsPath.isEmpty { paymentsPath.removeLast() }
         case .summary: if !summaryPath.isEmpty { summaryPath.removeLast() }
         case .profile: if !profilePath.isEmpty { profilePath.removeLast() }
         }
@@ -854,7 +871,8 @@ final class Store {
     var currentPathEmpty: Bool {
         switch tab {
         case .chats: return chatsPath.isEmpty
-        case .today: return todayPath.isEmpty
+        case .schedule: return schedulePath.isEmpty
+        case .payments: return paymentsPath.isEmpty
         case .summary: return summaryPath.isEmpty
         case .profile: return profilePath.isEmpty
         }

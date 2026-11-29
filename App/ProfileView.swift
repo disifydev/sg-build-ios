@@ -1,188 +1,118 @@
 import SwiftUI
 
+/// «Ещё» по макету iOS 26: профиль, клиенты и партнёры, настройки работы, переключатели, оформление и защита, выход.
+/// Тарифа, подключения соцсетей, рассылок и звонков в приложении нет (правила App Store).
 struct ProfileView: View {
     @Environment(Store.self) private var store
-    @State private var showDelete = false
     @State private var confirmLogout = false
-
-
     @State private var modules: CabinetModules.Flags?
-
-    /// «5 папок · 3 метки» вместо голой цифры.
-    private var foldersSummary: String {
-        let f: String = ruCount(store.folders.count, "папка", "папки", "папок")
-        let n: Int = store.labels.filter { tagIcon($0) == nil }.count
-        return n > 0 ? f + " · " + ruCount(n, "метка", "метки", "меток") : f
-    }
 
     var body: some View {
         let user = store.user
         let version: String = appVersion()
+        let owner = user?.isOwner == true
+        let displayName: String = {
+            if let n = user?.name, !n.isEmpty { return n }
+            if let n = store.account?.name, !n.isEmpty { return n }
+            return "Мой кабинет"
+        }()
+        let place: String = {
+            if let w = store.account?.workspaceName, !w.isEmpty { return w }
+            return user?.email ?? ""
+        }()
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Профиль").font(Typo.display(30)).tracking(-0.9).foregroundStyle(Pal.fg).padding(.horizontal, 4)
-                HStack(spacing: 14) {
-                    Image("BrandIcon").resizable().frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(store.account?.workspaceName.flatMap { $0.isEmpty ? nil : $0 } ?? "Мой кабинет").font(Typo.body(17, .semibold)).foregroundStyle(Pal.fg)
-                        Text((user?.email ?? "") + " · " + (user?.isOwner == true ? "владелец" : "сотрудник")).font(Typo.body(14)).foregroundStyle(Pal.fg2).lineLimit(1)
+                Button { haptic(); store.open(.privacy) } label: {
+                    HStack(spacing: 14) {
+                        Avatar(name: displayName, hue: 190, url: nil, size: 64)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(displayName).font(Typo.body(20, .semibold)).foregroundStyle(Pal.fg).lineLimit(1)
+                            Text(place + " · " + (owner ? "владелец" : "сотрудник"))
+                                .font(Typo.body(15)).foregroundStyle(Pal.fg2).lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Pal.fg3)
                     }
-                    Spacer()
+                    .padding(16)
+                    .card()
+                    .contentShape(Rectangle())
                 }
-                .padding(16)
-                .glassRect(24)
-                .padding(.top, 16)
+                .buttonStyle(PressStyle())
+                .padding(.top, 8)
 
-                Cap("Работа")
                 VStack(spacing: 0) {
-                    navRow(first: true, icon: "calendar", color: Pal.mint, title: "Расписание", value: todayLessons) { store.open(.schedule) }
-                    navRow(first: false, icon: "folder", color: Pal.sky, title: "Папки и метки", value: foldersSummary) { store.open(.folders) }
-                    navRow(first: false, icon: "graduationcap", color: Pal.apricot, title: "Классы и группы", value: classesSummary) { store.open(.lists) }
-                    navRow(first: false, icon: "person.2", color: Pal.lav, title: "Сотрудники", value: "\(max(1, store.state.team.count))") { store.open(.staff) }
+                    NavRow(first: true, icon: "person.2.fill", color: Pal.blue, title: "Клиенты", value: "\(store.state.contacts.count)") { store.open(.clients) }
                     if canSeePartners {
-                        navRow(first: false, icon: "chart.bar", color: Pal.teal, title: "Партнёры", value: "") { store.open(.partners) }
+                        NavRow(icon: "chart.line.uptrend.xyaxis", color: Pal.pink, title: "Партнёры") { store.open(.partners) }
+                    }
+                    if owner {
+                        NavRow(icon: "person.crop.rectangle.stack.fill", color: Pal.indigo, title: "Сотрудники", value: "\(max(1, store.state.team.count))") { store.open(.staff) }
                     }
                 }
-                .glassRect(24)
-
-                Cap("Уведомления")
-                VStack(spacing: 0) {
-                    GroupRow(first: true) {
-                        RowIcon(system: "bell", color: Pal.rose)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Новые сообщения и напоминания").foregroundStyle(Pal.fg)
-                            Text("пуш на этот телефон").font(Typo.body(12)).foregroundStyle(Pal.fg3)
-                        }
-                        Spacer()
-                        GlassSwitch(isOn: Binding(get: { store.pushOn }, set: { store.setPush($0) }))
-                    }
-                    GroupRow {
-                        RowIcon(system: "moon", color: Pal.lav)
-                        Text("Тихие часы 23:00–08:00").foregroundStyle(Pal.fg)
-                        Spacer()
-                        GlassSwitch(isOn: Binding(get: { store.quietOn }, set: { store.setQuiet($0) }))
-                    }
-                }
-                .glassRect(24)
-
-                Cap("Телефонная книга")
-                VStack(spacing: 0) {
-                    GroupRow(first: true) {
-                        RowIcon(system: "person.crop.circle", color: Pal.sky)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Имена из контактов телефона").foregroundStyle(Pal.fg)
-                            Text(store.bookAccess == false ? "нет доступа — разреши в настройках iPhone" : "для номеров WhatsApp и MAX").font(Typo.body(12)).foregroundStyle(Pal.fg3)
-                        }
-                        Spacer()
-                        GlassSwitch(isOn: Binding(get: { store.contactsOn && store.bookAccess != false }, set: { on in
-                            if store.bookAccess == false, let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } else { store.setContactsOn(on) }
-                        }))
-                    }
-                }
-                .glassRect(24)
-
-                Cap("Оформление")
-                HStack(spacing: 8) {
-                    ForEach([ThemeMode.system, .light, .dark], id: \.self) { m in
-                        let t: (ThemeMode, String) = (m, m == .system ? "Система" : (m == .light ? "Светлая" : "Тёмная"))
-                        Button { store.setTheme(t.0); haptic() } label: {
-                            Text(t.1).font(Typo.body(14, .semibold))
-                                .foregroundStyle(store.theme == t.0 ? Pal.onAcc : Pal.fg)
-                                .frame(maxWidth: .infinity).frame(height: 44)
-                                .background {
-                                    if store.theme == t.0 { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Pal.acc) }
-                                }
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(PressStyle())
-                    }
-                }
-                .padding(8)
-                .glassRect(24)
-
-                Cap("Вход и защита")
-                VStack(spacing: 0) {
-                    GroupRow(first: true) {
-                        RowIcon(system: "faceid", color: Pal.mint)
-                        Text("Вход по Face ID").foregroundStyle(Pal.fg)
-                        Spacer()
-                        GlassSwitch(isOn: Binding(get: { store.faceOn }, set: { store.requestFace($0) }))
-                    }
-                    Button { logoutOthers() } label: {
-                        GroupRow {
-                            RowIcon(system: "iphone.and.arrow.forward", color: Pal.apricot)
-                            Text("Выйти на других устройствах").foregroundStyle(Pal.fg)
-                            Spacer()
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(RowPressStyle())
-                }
-                .glassRect(24)
-
-                Cap("Подключённые аккаунты")
-                VStack(spacing: 0) {
-                    if store.state.channels.isEmpty {
-                        GroupRow(first: true) { Text("Пока ничего не подключено").foregroundStyle(Pal.fg2) }
-                    }
-                    ForEach(Array(store.state.channels.enumerated()), id: \.element.id) { i, ch in
-                        let n = NetInfo.of(ch.type)
-                        GroupRow(first: i == 0) {
-                            Circle().fill(n.color).frame(width: 12, height: 12).padding(.horizontal, 9)
-                            Text(n.name).foregroundStyle(Pal.fg)
-                            Spacer()
-                            Text(ch.name.replacingOccurrences(of: "WhatsApp ", with: "")).foregroundStyle(Pal.fg2).lineLimit(1).frame(maxWidth: 170, alignment: .trailing)
-                            Circle().fill(ch.status == "connected" ? Pal.mint : (ch.status == "error" ? Pal.danger : Pal.apricot)).frame(width: 8, height: 8)
-                        }
-                    }
-                }
-                .glassRect(24)
+                .card().padding(.top, 24)
 
                 VStack(spacing: 0) {
-                    Button { Task { await store.loadState(force: true); store.show("Обновлено") } } label: {
-                        GroupRow(first: true) {
-                            Image(systemName: "arrow.clockwise").font(.system(size: 16))
-                            Text("Обновить данные").font(Typo.body(16, .semibold))
-                            Spacer()
-                            if store.loading { ProgressView().tint(Pal.fg) }
-                        }
-                        .foregroundStyle(Pal.acc).contentShape(Rectangle())
+                    NavRow(first: true, icon: "bell.fill", color: Pal.red, title: "Уведомления") { store.open(.notifications) }
+                    NavRow(icon: "link", color: Pal.indigo, title: "Каналы", value: "\(store.state.channels.count)") { store.open(.channels) }
+                    NavRow(icon: "creditcard.fill", color: Pal.green, title: "Реквизиты и услуги", value: "\(PayBook.shared.methods.count)") { store.open(.billing) }
+                    NavRow(icon: "text.bubble.fill", color: Pal.orange, title: "Шаблоны ответов", value: "\(store.state.templates.count)") { store.open(.templates) }
+                    NavRow(icon: "folder.fill", color: Pal.cyan, title: "Папки", value: "\(store.folders.count)") { store.open(.folders) }
+                    if store.tutorOn {
+                        NavRow(icon: "graduationcap.fill", color: Pal.purple, title: "Классы и предметы", value: classesSummary) { store.open(.lists) }
                     }
-                    .buttonStyle(RowPressStyle())
-                    Button { confirmLogout = true } label: {
-                        GroupRow {
-                            Text("Выйти").font(Typo.body(16, .semibold)); Spacer()
-                        }
-                        .foregroundStyle(Pal.acc).contentShape(Rectangle())
-                    }
-                    .buttonStyle(RowPressStyle())
-                    Button { showDelete = true } label: {
-                        GroupRow {
-                            Text("Удалить аккаунт").font(Typo.body(16, .semibold)); Spacer()
-                        }
-                        .foregroundStyle(Pal.danger).contentShape(Rectangle())
-                    }
-                    .buttonStyle(RowPressStyle())
                 }
-                .glassRect(24)
-                .padding(.top, 22)
+                .card().padding(.top, 24)
+
+                VStack(spacing: 0) {
+                    ToggleRow(first: true, icon: "graduationcap.fill", color: Pal.purple, title: "Функции для репетиторов",
+                              isOn: Binding(get: { store.tutorOn }, set: { store.setTutor($0) }))
+                    ToggleRow(icon: "person.crop.circle.fill", color: Pal.green, title: "Имена из контактов",
+                              isOn: Binding(get: { store.contactsOn && store.bookAccess != false }, set: { on in
+                                  if store.bookAccess == false, let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } else { store.setContactsOn(on) }
+                              }))
+                }
+                .card().padding(.top, 24)
+                Text("Функции для репетиторов: классы, группы и предметы, фильтр «Все классы» в чатах. Имена из контактов — для номеров WhatsApp и MAX.")
+                    .font(Typo.body(13)).foregroundStyle(Pal.fg2).padding(.horizontal, 16).padding(.top, 8)
+
+                VStack(spacing: 0) {
+                    NavRow(first: true, icon: "paintpalette.fill", color: Pal.pink, title: "Оформление", value: themeName) { store.open(.appearance) }
+                    NavRow(icon: "lock.shield.fill", color: Pal.gray, title: "Конфиденциальность") { store.open(.privacy) }
+                }
+                .card().padding(.top, 24)
+
+                VStack(spacing: 0) {
+                    NavRow(first: true, icon: "questionmark.circle.fill", color: Pal.blue, title: "Помощь") {
+                        if let u = URL(string: "https://sguardo.ru/help") { UIApplication.shared.open(u) }
+                    }
+                    NavRow(icon: "info.circle.fill", color: Pal.gray, title: "О приложении", value: version, chevron: false) {}
+                }
+                .card().padding(.top, 24)
+
+                Button { confirmLogout = true } label: {
+                    Text("Выйти").font(Typo.body(17)).foregroundStyle(Pal.red)
+                        .frame(maxWidth: .infinity).frame(height: 52)
+                        .card()
+                }
+                .buttonStyle(PressStyle())
+                .padding(.top, 24)
 
                 Text("Sguardo для iPhone · \(version)")
-                    .font(Typo.body(12)).foregroundStyle(Pal.fg3)
+                    .font(Typo.body(13)).foregroundStyle(Pal.fg2)
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 14)
+                    .padding(.top, 8)
                 if let e = store.lastError {
                     Text("Связь: \(e)").font(Typo.body(12)).foregroundStyle(Pal.danger).frame(maxWidth: .infinity).padding(.top, 4)
                 }
+                Color.clear.frame(height: 24)
             }
             .padding(.horizontal, 16)
-            .padding(.top, 20)
-            .padding(.bottom, 130)
         }
         .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-bottom") ? .bottom : .top)
         .refreshable { await store.loadState(force: true); await store.loadAccount() }
         .screenBackground(store.wall)
-        .sheet(isPresented: $showDelete) { DeleteSheet() }
+        .navigationTitle("Ещё")
+        .navigationBarTitleDisplayMode(.large)
         .confirmationDialog("Выйти из кабинета на этом телефоне?", isPresented: $confirmLogout, titleVisibility: .visible) {
             Button("Выйти", role: .destructive) { Task { await store.logout() } }
             Button("Отмена", role: .cancel) {}
@@ -190,45 +120,23 @@ struct ProfileView: View {
         .task {
             if store.account == nil { await store.loadAccount() }
             if !store.fixture { modules = try? await API.get(CabinetModules.self, "/api/me/modules/").modules }
-            if store.lessons.isEmpty { await store.loadLessons() }
+        }
+    }
+
+    private var themeName: String {
+        switch store.theme {
+        case .system: return "Как в системе"
+        case .light: return "Светлая"
+        case .dark: return "Тёмная"
         }
     }
 
     private var canSeePartners: Bool { store.fixture || modules?.partners == true || store.user?.features?.partners == true }
 
-    private var todayLessons: String {
-        let n = store.lessons(on: Date()).count
-        return n > 0 ? "сегодня " + ruCount(n, "занятие", "занятия", "занятий") : ""
-    }
-
     private var classesSummary: String {
         let c = store.classes.count, g = store.groups.count
         if c == 0 && g == 0 { return "" }
         return ruCount(c, "класс", "класса", "классов") + (g > 0 ? " · " + ruCount(g, "группа", "группы", "групп") : "")
-    }
-
-    private func logoutOthers() {
-        Task {
-            if store.fixture { store.show("Другие устройства вышли из кабинета"); return }
-            do {
-                _ = try await API.send("DELETE", "/api/account/sessions/")
-                store.show("Другие устройства вышли из кабинета")
-            } catch { store.show(friendly(error), ok: false) }
-        }
-    }
-
-    private func navRow(first: Bool, icon: String, color: Color, title: String, value: String, action: @escaping () -> Void) -> some View {
-        Button { haptic(); action() } label: {
-            GroupRow(first: first) {
-                RowIcon(system: icon, color: color)
-                Text(title).foregroundStyle(Pal.fg)
-                Spacer()
-                Text(value).font(Typo.body(13)).foregroundStyle(Pal.fg2).lineLimit(1)
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(RowPressStyle())
     }
 }
 
@@ -241,6 +149,9 @@ func appVersion() -> String {
 
 struct FoldersView: View {
     @Environment(Store.self) private var store
+    /// открыто листом из чатов: закрываем лист, а не переходим по вкладкам
+    var onClose: (() -> Void)? = nil
+    private func close() { commitNames(); if let onClose { onClose() } else { store.pop() } }
     @State private var names: [String: String] = [:]
     @State private var showLabel = false
     @State private var deleting: Folder?
@@ -268,9 +179,9 @@ struct FoldersView: View {
         let owner = store.user?.isOwner == true
         VStack(spacing: 0) {
             HStack {
-                CircleButton(system: "chevron.left", iconSize: 18) { commitNames(); store.pop() }
+                CircleButton(system: onClose == nil ? "chevron.left" : "xmark", iconSize: 18) { close() }
                 Spacer()
-                Button { commitNames(); store.pop() } label: {
+                Button { close() } label: {
                     Text("Готово").font(Typo.body(15, .semibold)).padding(.horizontal, 16).frame(height: 40).primaryFill(20)
                 }
                 .buttonStyle(PressStyle())
