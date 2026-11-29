@@ -476,6 +476,8 @@ struct PrivacyView: View {
                     }
                     .card()
 
+                    PermissionsSection()
+
                     Cap("Устройства")
                     VStack(spacing: 0) {
                         if let list = sessions, !list.isEmpty {

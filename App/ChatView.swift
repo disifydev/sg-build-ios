@@ -90,6 +90,7 @@ struct ChatView: View {
     @State private var holdTask: Task<Void, Never>?
     /// когда нажали микрофон: короче 0,25 с — это тап (переключить голосовое/кружок), а не запись
     @State private var pressAt: Date?
+    @State private var noMic = false
     @State private var dragX: CGFloat = 0
     @State private var dragY: CGFloat = 0
     @State private var highlight: String?
@@ -229,6 +230,12 @@ struct ChatView: View {
             Button("Отмена", role: .cancel) { confirmDelete = nil }
         } message: {
             Text("Сообщение пропадёт и у клиента, и здесь. Вернуть будет нельзя.")
+        }
+        .alert("Нет доступа к микрофону", isPresented: $noMic) {
+            Button("Открыть настройки") { PermissionsModel.openSettings() }
+            Button("Не сейчас", role: .cancel) {}
+        } message: {
+            Text("Чтобы записывать голосовые и кружки, включи «Микрофон» в Настройках iPhone → Sguardo.")
         }
         .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 10, selectionBehavior: .ordered,
                       matching: .any(of: [.images, .videos]))
@@ -1025,7 +1032,8 @@ struct ChatView: View {
         Task { @MainActor in
             let ok = await recorder.start()
             if !ok {
-                store.show("Нет доступа к микрофону — разреши в настройках iPhone", ok: false)
+                if AVAudioApplication.shared.recordPermission == .denied { noMic = true }
+                else { store.show("Не удалось включить микрофон, попробуй ещё раз", ok: false) }
             } else if !pressing {
                 // отпустили, пока система спрашивала доступ, — запись не начинаем
                 recorder.cancel()
@@ -1509,7 +1517,7 @@ struct Bubble: View {
                 let visual: [Int] = atts.indices.filter { (atts[$0].kind == "image" || atts[$0].kind == "video") && atts[$0].round != true }
                 if visual.count > 1 {
                     // альбом: сетка как в Telegram, время на последнем кадре
-                    AlbumGrid(count: visual.count) { k, w, h in
+                    AlbumGrid(ratios: visual.map { 1 / (atts[$0].aspect ?? 1) }) { k, w, h in
                         Button { onOpenMedia(visual[k]) } label: {
                             MediaTile(raw: atts[visual[k]].url, video: atts[visual[k]].kind == "video", width: w, corner: 0, fixedHeight: h,
                                       thumb: atts[visual[k]].thumb)
@@ -1524,7 +1532,7 @@ struct Bubble: View {
                 }
                 if !message.body.isEmpty || atts.isEmpty {
                     textBlock(out: out)
-                        .frame(maxWidth: hasMedia ? 250 : nil, alignment: .leading)
+                        .frame(maxWidth: hasMedia ? 270 : nil, alignment: .leading)
                     if let link = message.firstLink {
                         LinkPreviewCard(url: link, out: out).padding(.horizontal, atts.isEmpty && message.replyTo == nil ? 6 : 0).padding(.bottom, 6)
                     }
@@ -1690,7 +1698,7 @@ struct Bubble: View {
         switch a.kind {
         case "image", "video" where a.round != true:
             Button { onOpenMedia(index) } label: {
-                MediaTile(raw: a.url, video: a.kind == "video", corner: corner, aspect: a.aspect, thumb: a.thumb)
+                MediaTile(raw: a.url, video: a.kind == "video", corner: corner, aspect: a.aspect, thumb: a.thumb, autoplay: a.kind == "video")
                     .overlay(alignment: .bottomTrailing) { if timeOnMedia { TimeOnMedia(date: message.date, out: out) } }
             }
             .buttonStyle(PressStyle())

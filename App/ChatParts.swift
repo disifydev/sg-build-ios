@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import AVFoundation
 
 // Детали переписки по макету v22: время в правом нижнем углу пузыря, фото по размеру кадра,
 // заглушки отправки с «Повторить», карточка счёта в ленте.
@@ -55,7 +56,7 @@ struct TimeOnMedia: View {
 struct MediaTile: View {
     let raw: String
     var video = false
-    var width: CGFloat = 250
+    var width: CGFloat = 270
     var corner: CGFloat = 18
     /// ячейка альбома: размер задан снаружи
     var fixedHeight: CGFloat? = nil
@@ -63,17 +64,21 @@ struct MediaTile: View {
     var aspect: CGFloat? = nil
     /// крошечное превью с сервера (base64 JPEG), показывается размытым до загрузки
     var thumb: String? = nil
+    /// видео играет само без звука, пока на экране (как в Telegram)
+    var autoplay = false
     @State private var image: UIImage?
+    @State private var onScreen = false
     @State private var failed = false
 
-    private var height: CGFloat {
-        if let fixedHeight { return fixedHeight }
-        if let aspect { return min(340, max(130, width * aspect)) }
-        guard let image, image.size.width > 0 else { return width * 0.75 }
-        return min(340, max(130, width * image.size.height / image.size.width))
+    /// ячейка альбома — как задано; одиночное фото — целиком, по пропорциям (высокое уже, не обрезается)
+    private var box: CGSize {
+        if let fixedHeight { return CGSize(width: width, height: fixedHeight) }
+        let a: CGFloat? = aspect ?? image.flatMap { $0.size.width > 0 ? $0.size.height / $0.size.width : nil }
+        return mediaBox(aspect: a, maxWidth: width)
     }
 
     var body: some View {
+        let width = box.width, height = box.height
         ZStack {
             Rectangle().fill(Pal.fill)
             if let image {
@@ -88,12 +93,26 @@ struct MediaTile: View {
             } else if failed {
                 Image(systemName: video ? "video" : "photo").font(.system(size: 26)).foregroundStyle(Pal.fg3)
             }
-            if video {
+            if video && autoplay && onScreen && !raw.hasPrefix("fixture:"), let url = API.media(raw) {
+                InlineVideo(url: url)
+                    .frame(width: width, height: height)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+            if video && autoplay {
+                Image(systemName: "speaker.slash.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 7).frame(height: 22)
+                    .background(Capsule().fill(Color.black.opacity(0.45)))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(8)
+            } else if video {
                 Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.white)
                     .frame(width: 52, height: 52).background(Circle().fill(Color.black.opacity(0.4)))
             }
         }
         .frame(width: width, height: height)
+        .onAppear { onScreen = true }
+        .onDisappear { onScreen = false }
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .task(id: raw) {
@@ -138,41 +157,72 @@ struct PendingMedia: Identifiable, Equatable {
 
 /// Раскладка альбома как в Telegram: ряды по 1–3 ячейки во всю ширину пузыря.
 struct AlbumGrid<Cell: View>: View {
-    let count: Int
-    var width: CGFloat = 250
+    /// ширина/высота каждого кадра (1 — неизвестно)
+    let ratios: [CGFloat]
+    var width: CGFloat = 270
     var spacing: CGFloat = 2
     @ViewBuilder let cell: (_ index: Int, _ w: CGFloat, _ h: CGFloat) -> Cell
 
-    static func rows(_ n: Int) -> [Int] {
-        switch n {
-        case ...2: return [max(1, n)]
-        case 3: return [1, 2]
-        case 4: return [2, 2]
-        case 5: return [2, 3]
-        case 6: return [3, 3]
-        case 7: return [2, 2, 3]
-        case 8: return [2, 3, 3]
-        case 9: return [3, 3, 3]
-        default: return [2, 2, 3, 3]
+    struct Item: Hashable { let index: Int; let w: CGFloat }
+    struct Row { let h: CGFloat; let items: [Item] }
+
+    /// Мозаика как в Telegram: кадры идут рядами по 1–3, ширина каждого — по его пропорциям,
+    /// высота ряда подбирается так, чтобы ряд занял всю ширину. Фото почти не обрезаются.
+    static func layout(_ ratios: [CGFloat], width: CGFloat, spacing: CGFloat) -> [Row] {
+        let r: [CGFloat] = ratios.map { min(2.4, max(0.45, $0.isFinite && $0 > 0 ? $0 : 1)) }
+        let target: CGFloat = width * 0.62
+        var groups: [[Int]] = []
+        var cur: [Int] = []
+        func rowHeight(_ g: [Int]) -> CGFloat {
+            (width - spacing * CGFloat(g.count - 1)) / g.reduce(0) { $0 + r[$1] }
+        }
+        for i in r.indices {
+            cur.append(i)
+            if rowHeight(cur) <= target || cur.count == 3 { groups.append(cur); cur = [] }
+        }
+        if !cur.isEmpty {
+            // одинокий последний кадр — к предыдущему ряду, если там меньше трёх
+            if cur.count == 1, let last = groups.last, last.count < 3, r.count > 1 {
+                groups[groups.count - 1] = last + cur
+            } else {
+                groups.append(cur)
+            }
+        }
+        return groups.map { g in
+            let natural = rowHeight(g)
+            let h = min(width * 1.25, max(80, natural))
+            let avail = width - spacing * CGFloat(g.count - 1)
+            let sum = g.reduce(0) { $0 + r[$1] }
+            return Row(h: h, items: g.map { Item(index: $0, w: avail * r[$0] / sum) })
         }
     }
 
     var body: some View {
-        let rows = Self.rows(count)
+        let rows = Self.layout(ratios, width: width, spacing: spacing)
         VStack(spacing: spacing) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { r, size in
-                let start = rows.prefix(r).reduce(0, +)
-                let w = (width - spacing * CGFloat(size - 1)) / CGFloat(size)
-                let h: CGFloat = size == 1 ? width * 0.66 : (size == 2 ? w : w * 1.1)
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 HStack(spacing: spacing) {
-                    ForEach(0..<size, id: \.self) { k in
-                        if start + k < count { cell(start + k, w, h) }
+                    ForEach(row.items, id: \.index) { it in
+                        cell(it.index, it.w, row.h)
                     }
                 }
             }
         }
         .frame(width: width)
     }
+}
+
+/// Размер одиночного фото как в Telegram: широкое — во всю ширину, высокое — целиком, но уже.
+func mediaBox(aspect a: CGFloat?, maxWidth: CGFloat = 270, maxHeight: CGFloat = 400) -> CGSize {
+    guard let a, a.isFinite, a > 0 else { return CGSize(width: maxWidth, height: maxWidth * 0.75) }
+    var w = maxWidth
+    var h = maxWidth * a
+    if h > maxHeight {
+        h = maxHeight
+        w = max(170, maxHeight / a)
+    }
+    if h < 120 { h = 120 }
+    return CGSize(width: w, height: h)
 }
 
 struct PendingMediaBubble: View {
@@ -236,7 +286,7 @@ struct PendingMediaBubble: View {
             .frame(width: 180, height: 180)
             .accessibilityLabel(item.failed ? "Кружок не отправился" : "Кружок отправляется")
         case .image where !item.album.isEmpty, .video where !item.album.isEmpty:
-            AlbumGrid(count: item.album.count) { i, w, h in
+            AlbumGrid(ratios: item.album.map { p in p.preview.map { $0.size.width / max(1, $0.size.height) } ?? 1 }) { i, w, h in
                 ZStack {
                     Rectangle().fill(Pal.fill)
                     if let p = item.album[i].preview { Image(uiImage: p).resizable().scaledToFill().frame(width: w, height: h) }
@@ -250,11 +300,9 @@ struct PendingMediaBubble: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         case .image, .video:
-            let w: CGFloat = 250
-            let h: CGFloat = {
-                guard let p = item.preview, p.size.width > 0 else { return 190 }
-                return min(340, max(130, w * p.size.height / p.size.width))
-            }()
+            let size = mediaBox(aspect: item.preview.flatMap { $0.size.width > 0 ? $0.size.height / $0.size.width : nil })
+            let w: CGFloat = size.width
+            let h: CGFloat = size.height
             VStack(alignment: .leading, spacing: 0) {
                 ZStack {
                     Rectangle().fill(Pal.fill)
@@ -487,5 +535,41 @@ enum TinyThumb {
         guard let data = Data(base64Encoded: b64), let img = UIImage(data: data) else { return nil }
         cache.setObject(img, forKey: key)
         return img
+    }
+}
+
+/// Видео в ленте: само, без звука, по кругу. Плеер создаётся, только пока ячейка на экране, и сразу освобождается.
+struct InlineVideo: UIViewRepresentable {
+    let url: URL
+
+    final class PlayerView: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+        var looper: AVPlayerLooper?
+    }
+
+    func makeUIView(context: Context) -> PlayerView {
+        let v = PlayerView()
+        v.isUserInteractionEnabled = false
+        v.backgroundColor = .clear
+        let item = AVPlayerItem(asset: AVURLAsset(url: url, options: API.assetOptions(for: url)))
+        item.preferredForwardBufferDuration = 3
+        let q = AVQueuePlayer()
+        q.isMuted = true
+        q.preventsDisplaySleepDuringVideoPlayback = false
+        v.looper = AVPlayerLooper(player: q, templateItem: item)
+        v.playerLayer.player = q
+        v.playerLayer.videoGravity = .resizeAspectFill
+        q.play()
+        return v
+    }
+
+    func updateUIView(_ uiView: PlayerView, context: Context) {}
+
+    static func dismantleUIView(_ uiView: PlayerView, coordinator: ()) {
+        uiView.playerLayer.player?.pause()
+        uiView.looper?.disableLooping()
+        uiView.looper = nil
+        uiView.playerLayer.player = nil
     }
 }
