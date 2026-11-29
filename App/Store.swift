@@ -397,6 +397,20 @@ final class Store {
 
     /// Удалить своё сообщение у клиента (Telegram, WhatsApp по QR) и из переписки.
     @discardableResult
+    /// Изменить своё отправленное сообщение (текст или подпись) — у клиента тоже (Telegram, WhatsApp).
+    func editMessage(_ messageId: String, text: String) async -> Bool {
+        if fixture { show("Сообщение изменено"); return true }
+        do {
+            let r = try await API.post(ActionResponse.self, "/api/messages/edit/", json: ["messageId": messageId, "text": text])
+            apply(r.state)
+            etag = nil
+            return true
+        } catch {
+            show(friendly(error), ok: false)
+            return false
+        }
+    }
+
     func unsend(_ messageId: String, convId: String) async -> Bool {
         if fixture { show("Удалено у всех"); return true }
         do {

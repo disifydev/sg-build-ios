@@ -79,6 +79,18 @@ struct ChatView: View {
     @State private var replyTo: Message?
     @State private var viewer: ViewerState?
     @State private var confirmDelete: Message?
+    /// меню долгого нажатия (как в Telegram iOS 26)
+    @State private var menuMsg: Message?
+    /// режим выбора нескольких сообщений
+    @State private var selectMode = false
+    @State private var selectedIds: Set<String> = []
+    /// правка своего сообщения (текст или подпись)
+    @State private var editing: Message?
+    /// пересылка
+    @State private var forwardMsgs: [Message] = []
+    /// тост под закрепом
+    @State private var chatToast: String?
+    @State private var pdfDoc: Attachment?
     @State private var recorder = VoiceRecorder()
     @State private var videoMode = false
     @StateObject private var cam = CameraModel()
@@ -116,6 +128,13 @@ struct ChatView: View {
         ZStack {
             if let conv, let contact {
                 messagesView(conv)
+                // эталон: прогрессивные скримы сверху (под статус-баром) и под полем ввода
+                VStack(spacing: 0) {
+                    ChatScrim(top: true, height: 106).ignoresSafeArea(edges: .top)
+                    Spacer()
+                    ChatScrim(top: false, height: max(82, bottomH + 12)).ignoresSafeArea(edges: .bottom)
+                }
+                .ignoresSafeArea()
                 noteOverlay
                 VStack(spacing: 0) {
                     header(conv, contact)
@@ -127,6 +146,18 @@ struct ChatView: View {
                 if trHint, let lang = foreignLang(contact) {
                     ChatTranslateHint(langName: LangName.acc(lang)) { withAnimation { trHint = false } }
                 }
+                if let m = menuMsg {
+                    MessageMenuOverlay(out: m.isOut,
+                                       myReactions: Set((m.reactions ?? []).filter(\.mine).map(\.emoji)),
+                                       canReact: conv.network == "telegram" || conv.network == "whatsapp",
+                                       actions: menuActions(m, conv),
+                                       onReact: { e in react(m, e, conv) },
+                                       onClose: { withAnimation(Springs.ios) { menuMsg = nil } }) {
+                        Bubble(message: m, canReact: false, isFirst: true, isLast: true, hideReactions: true, interactive: false)
+                    }
+                    .zIndex(10)
+                    .transition(.opacity)
+                }
             } else {
                 VStack {
                     TopBar(back: { store.pop() }, center: { EmptyView() }, trailing: { EmptyView() })
@@ -136,6 +167,15 @@ struct ChatView: View {
             }
         }
         .chatBackground(store.wall)
+        .sheet(isPresented: Binding(get: { !forwardMsgs.isEmpty }, set: { if !$0 { forwardMsgs = [] } })) {
+            ForwardSheet(messages: forwardMsgs, currentConvId: convId) { t in
+                withAnimation(Springs.ios) { selectMode = false; selectedIds = [] }
+                showChatToast(t)
+            }
+        }
+        .fullScreenCover(item: $pdfDoc) { a in
+            DocumentViewer(attachment: a)
+        }
         .onAppear {
             store.markRead(convId)
             // подсказка о переводе — один раз, при первом входе в иностранный чат
@@ -268,6 +308,67 @@ struct ChatView: View {
         viewer = ViewerState(items: items, start: start)
     }
 
+    /// Одна «группа» пузырей: та же сторона, тот же автор, не дальше 5 минут, без счёта между ними.
+    static func sameGroup(_ a: Message, _ b: Message) -> Bool {
+        a.dir == b.dir && a.authorId == b.authorId && abs(b.date.timeIntervalSince(a.date)) < 300
+            && InvoiceInfo.parse(a.body) == nil && InvoiceInfo.parse(b.body) == nil
+    }
+
+    private func togglePin(_ m: Message, _ conv: Conversation) {
+        if conv.pins.contains(m.id) { store.pinMessage(conv.id, m, false); showChatToast("Сообщение откреплено") }
+        else if conv.network == "telegram" || conv.network == "whatsapp" { pinAsk = m }
+        else { store.pinMessage(conv.id, m, true, both: false); showChatToast("Сообщение закреплено") }
+    }
+
+    /// Реакция; если на последнее сообщение — лента подскролливается, чтобы пилюля не ушла под поле ввода.
+    private func react(_ m: Message, _ e: String?, _ conv: Conversation) {
+        store.react(conv.id, m, e)
+        if m.id == store.messages(conv.id).last?.id {
+            NotificationCenter.default.post(name: .sguardoBubbleGrew, object: m.id)
+        }
+    }
+
+    private func showChatToast(_ t: String) {
+        withAnimation(Springs.ios) { chatToast = t }
+        let mine = t
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { if chatToast == mine { withAnimation(Springs.ios) { chatToast = nil } } }
+    }
+
+    /// Пункты меню долгого нажатия (эталон: Ответить, Скопировать, Изменить, Закрепить, Переслать, Удалить, черта, Выбрать).
+    private func menuActions(_ m: Message, _ conv: Conversation) -> [MessageMenuAction] {
+        var a: [MessageMenuAction] = []
+        a.append(MessageMenuAction(title: "Ответить", icon: "arrowshape.turn.up.left") { startReply(m) })
+        if !m.body.isEmpty {
+            a.append(MessageMenuAction(title: "Скопировать", icon: "doc.on.doc") {
+                UIPasteboard.general.string = m.body
+                showChatToast("Скопировано")
+            })
+        }
+        if m.isOut && !m.body.isEmpty && m.externalId != nil && (conv.network == "telegram" || conv.network == "whatsapp") {
+            a.append(MessageMenuAction(title: "Изменить", icon: "pencil") { startEdit(m) })
+        }
+        let pinned = conv.pins.contains(m.id)
+        a.append(MessageMenuAction(title: pinned ? "Открепить" : "Закрепить", icon: pinned ? "pin.slash" : "pin") { togglePin(m, conv) })
+        a.append(MessageMenuAction(title: "Переслать", icon: "arrowshape.turn.up.right") { forwardMsgs = [m] })
+        if canUnsend(m, conv) {
+            a.append(MessageMenuAction(title: "Удалить", icon: "trash", destructive: true) { confirmDelete = m })
+        }
+        a.append(MessageMenuAction(title: "Выбрать", icon: "checkmark.circle", separatorBefore: true) {
+            withAnimation(Springs.ios) {
+                selectMode = true
+                selectedIds = [m.id]
+            }
+        })
+        return a
+    }
+
+    private func startEdit(_ m: Message) {
+        replyTo = nil
+        editing = m
+        draft = m.body
+        inputFocused = true
+    }
+
     private func canUnsend(_ m: Message, _ conv: Conversation) -> Bool {
         guard m.isOut, m.externalId != nil, conv.network == "telegram" || conv.network == "whatsapp" else { return false }
         if store.user?.isOwner == true || store.fixture { return true }
@@ -280,12 +381,15 @@ struct ChatView: View {
         let extra: CGFloat = (intent != nil ? 104 : 0) + (replyTo != nil ? 56 : 0)
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 6) {
+                LazyVStack(spacing: 0) {
                     if (conv.older ?? 0) > 0 && store.fullHistory[conv.id] == nil {
                         ProgressView().tint(Pal.fg).padding(.vertical, 8)
                     }
                     ForEach(Array(msgs.enumerated()), id: \.element.id) { i, m in
-                        if i == 0 || !Calendar.current.isDate(msgs[i - 1].date, inSameDayAs: m.date) {
+                        let newDay: Bool = i == 0 || !Calendar.current.isDate(msgs[i - 1].date, inSameDayAs: m.date)
+                        let first: Bool = newDay || !Self.sameGroup(msgs[i - 1], m)
+                        let last: Bool = i == msgs.count - 1 || !Calendar.current.isDate(msgs[i + 1].date, inSameDayAs: m.date) || !Self.sameGroup(m, msgs[i + 1])
+                        if newDay {
                             Text(Fmt.dayLong(m.date))
                                 .font(Typo.body(12, .semibold))
                                 .foregroundStyle(Pal.fg)
@@ -298,20 +402,30 @@ struct ChatView: View {
                                 .id(m.id)
                         } else {
                         Bubble(message: m,
-                               highlighted: highlight == m.id,
+                               highlighted: highlight == m.id || editing?.id == m.id,
                                canUnsend: canUnsend(m, conv),
                                canReact: conv.network == "telegram" || conv.network == "whatsapp",
                                pinned: conv.pins.contains(m.id),
+                               isFirst: first,
+                               isLast: last,
+                               selectMode: selectMode,
+                               selected: selectedIds.contains(m.id),
                                onReply: { startReply(m) },
                                onDelete: { confirmDelete = m },
                                onOpenMedia: { idx in openMedia(msgs, messageId: m.id, index: idx) },
                                onQuoteTap: { id in jump(to: id, proxy: proxy) },
-                               onReact: { e in store.react(conv.id, m, e) },
-                               onPin: {
-                                   if conv.pins.contains(m.id) { store.pinMessage(conv.id, m, false) }
-                                   else if conv.network == "telegram" || conv.network == "whatsapp" { pinAsk = m }
-                                   else { store.pinMessage(conv.id, m, true, both: false) }
-                               })
+                               onReact: { e in react(m, e, conv) },
+                               onPin: { togglePin(m, conv) },
+                               onLongPress: {
+                                   inputFocused = false
+                                   withAnimation(Springs.ios) { menuMsg = m }
+                               },
+                               onToggleSelect: {
+                                   if selectedIds.contains(m.id) { selectedIds.remove(m.id) } else { selectedIds.insert(m.id) }
+                               },
+                               onOpenFile: { a in pdfDoc = a })
+                            .padding(.top, first ? 8 : 2.5)
+                            .opacity(menuMsg?.id == m.id ? 0 : 1)
                             .id(m.id)
                             .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
                         }
@@ -326,7 +440,7 @@ struct ChatView: View {
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .padding(.horizontal, 12)
-                .padding(.top, conv.pins.isEmpty ? 104 : 158)
+                .padding(.top, conv.pins.isEmpty ? 104 : 150)
                 .padding(.bottom, bottomH > 0 ? bottomH + 12 : 96 + extra)
                 .animation(.spring(response: 0.35, dampingFraction: 0.85), value: msgs.count)
             }
@@ -396,74 +510,101 @@ struct ChatView: View {
         let rem = store.reminder(for: contact.id)
         let net = NetInfo.of(conv.network)
         let promised = store.deals(of: contact.id).last { $0.status == "promised" }
-        return VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                backButton(conv)
-                Spacer(minLength: 0)
-                Button { store.open(.client(contact.id)) } label: {
-                    VStack(spacing: 1) {
-                        Text(store.name(contact)).font(Typo.body(15, .semibold)).foregroundStyle(Pal.fg).lineLimit(1)
-                        HStack(spacing: 4) {
-                            NetLogo(net: conv.network, size: 13)
-                            if let t = store.typing[conv.id], Date().timeIntervalSince(t.at) < 5 {
-                                HeaderTyping(kind: t.kind).transition(.opacity)
-                            } else if let st = store.statusLine(conv.id) {
-                                Text(st).font(Typo.body(11, .medium)).foregroundStyle(Pal.acc).lineLimit(1)
-                                    .transition(.opacity)
-                            } else {
-                                Text(joinHandle(net.name, contact.handle))
-                                    .font(Typo.body(11)).foregroundStyle(Pal.fg.opacity(0.72)).lineLimit(1)
-                            }
-                            if store.translateOn, let lang = foreignLang(contact) {
-                                langBadge(lang)
+        return VStack(spacing: 7) {
+            // эталон: сетка 1fr | auto | 1fr — капсула с именем всегда ровно по центру, что бы ни было слева и справа
+            ZStack {
+                HStack(spacing: 8) {
+                    backButton(conv)
+                    Spacer(minLength: 0)
+                    if selectMode {
+                        Color.clear.frame(width: 44, height: 44)
+                    } else {
+                        Button { store.open(.client(contact.id)) } label: {
+                            Avatar(name: contact.name, hue: contact.displayHue, url: contact.avatar, size: 44)
+                                .overlay(alignment: .bottomTrailing) {
+                                    NetLogo(net: conv.network, size: 15)
+                                        .overlay(Circle().stroke(CPal.chatBg, lineWidth: 1.5))
+                                        .offset(x: 2, y: 2)
+                                }
+                        }
+                        .buttonStyle(PressStyle())
+                        .accessibilityLabel("Карточка клиента")
+                    }
+                }
+                if selectMode {
+                    Text(selectedIds.isEmpty ? "Выберите сообщения" : "Выбрано: \(selectedIds.count)")
+                        .font(Typo.chat(15, .semibold)).foregroundStyle(CPal.text)
+                        .padding(.horizontal, 16).frame(height: 44)
+                        .glassCapsule()
+                } else {
+                    Button { store.open(.client(contact.id)) } label: {
+                        VStack(spacing: 1) {
+                            Text(store.name(contact)).font(Typo.chat(15, .semibold)).tracking(-0.3).foregroundStyle(CPal.text).lineLimit(1)
+                            HStack(spacing: 4) {
+                                if let t = store.typing[conv.id], Date().timeIntervalSince(t.at) < 5 {
+                                    HeaderTyping(kind: t.kind).transition(.opacity)
+                                } else if let st = store.statusLine(conv.id) {
+                                    Text(st).font(Typo.chat(11.5, .medium)).foregroundStyle(st == "в сети" ? Pal.acc : CPal.text2).lineLimit(1)
+                                        .transition(.opacity)
+                                } else {
+                                    Text(joinHandle(net.name, contact.handle))
+                                        .font(Typo.chat(11.5)).foregroundStyle(CPal.text2).lineLimit(1)
+                                }
+                                if store.translateOn, let lang = foreignLang(contact) {
+                                    langBadge(lang)
+                                }
                             }
                         }
+                        .animation(.easeInOut(duration: 0.2), value: store.typing[conv.id])
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: 204).frame(height: 44)
+                        .contentShape(Capsule())
                     }
-                    .animation(.easeInOut(duration: 0.2), value: store.typing[conv.id])
-                    // капсула по размеру имени, по центру, как в Telegram iOS
-                    .padding(.horizontal, 18)
-                    .frame(minWidth: 120, maxWidth: 250).frame(height: 44)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(PressStyle())
-                .glassCapsule(interactive: true)
-                .contextMenu {
-                    Button { sheet = .folder } label: { Label("Папка: " + (f?.name ?? "без папки"), systemImage: "folder") }
-                    Button { sheet = .remind } label: { Label(rem.map { "Напоминание: " + Fmt.remShort($0.date) } ?? "Напомнить", systemImage: "bell") }
-                    if let promised, promised.amount > 0 {
-                        Button(role: .destructive) { undoPromise(contact.id, promised) } label: { Label("Снять «Ждём оплату»", systemImage: "xmark.circle") }
+                    .buttonStyle(PressStyle())
+                    .glassCapsule(interactive: true)
+                    .contextMenu {
+                        Button { sheet = .folder } label: { Label("Папка: " + (f?.name ?? "без папки"), systemImage: "folder") }
+                        Button { sheet = .remind } label: { Label(rem.map { "Напоминание: " + Fmt.remShort($0.date) } ?? "Напомнить", systemImage: "bell") }
+                        if let promised, promised.amount > 0 {
+                            Button(role: .destructive) { undoPromise(contact.id, promised) } label: { Label("Снять «Ждём оплату»", systemImage: "xmark.circle") }
+                        }
                     }
+                    .padding(.horizontal, 60)
                 }
-                Spacer(minLength: 0)
-                Button { store.open(.client(contact.id)) } label: {
-                    Avatar(name: contact.name, hue: contact.displayHue, url: contact.avatar, size: 44)
-                }
-                .buttonStyle(PressStyle())
-                .accessibilityLabel("Карточка клиента")
             }
-            if let pid = conv.pins.first, let pm = store.messages(conv.id).first(where: { $0.id == pid }) {
+            if let pid = conv.pins.first, let pm = store.messages(conv.id).first(where: { $0.id == pid }), !selectMode {
                 pinnedBar(pm, conv)
+            }
+            if let t = chatToast {
+                ChatToast(text: t).padding(.top, 2)
             }
         }
         .padding(.horizontal, 14)
-        .padding(.top, 8)
+        .padding(.top, 6)
         .padding(.bottom, 14)
-        .background(LinearGradient(stops: [.init(color: Pal.page.opacity(0.97), location: 0), .init(color: Pal.page.opacity(0.85), location: 0.55), .init(color: Pal.page.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
+        .animation(Springs.ios, value: chatToast)
+        .animation(Springs.ios, value: selectMode)
     }
 
     /// «Назад» в капсуле: сколько непрочитанных в других чатах (как в Telegram).
     private func backButton(_ conv: Conversation) -> some View {
         let other: Int = max(0, store.totalUnread - (conv.isMuted || conv.isArchived ? 0 : conv.unread))
-        return Button { haptic(); store.pop() } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold))
-                if other > 0 {
-                    Text(other > 99 ? "99+" : "\(other)").font(Typo.body(15, .semibold)).monospacedDigit()
+        return Button {
+            haptic()
+            if selectMode { withAnimation(Springs.ios) { selectMode = false; selectedIds = [] } } else { store.pop() }
+        } label: {
+            HStack(spacing: 2) {
+                if selectMode {
+                    Image(systemName: "xmark").font(.system(size: 17, weight: .semibold))
+                } else {
+                    Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
+                    if other > 0 {
+                        Text(other > 99 ? "99+" : "\(other)").font(Typo.chat(14, .semibold)).monospacedDigit().foregroundStyle(Pal.acc)
+                    }
                 }
             }
-            .foregroundStyle(Pal.fg)
-            .padding(.horizontal, other > 0 ? 12 : 0)
+            .foregroundStyle(CPal.text)
+            .padding(.leading, other > 0 && !selectMode ? 8 : 0).padding(.trailing, other > 0 && !selectMode ? 12 : 0)
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Capsule())
         }
@@ -472,25 +613,30 @@ struct ChatView: View {
         .accessibilityLabel(other > 0 ? "Назад, непрочитанных: \(other)" : "Назад")
     }
 
-    /// Закреплённое сообщение: нажатие — к сообщению, крестик — открепить.
+    /// Закреп как в эталоне: капсула 38, полоска акцента, «Закреп:» и текст, миниатюра у медиа, крестик.
     private func pinnedBar(_ m: Message, _ conv: Conversation) -> some View {
-        HStack(spacing: 10) {
-            Rectangle().fill(Pal.acc).frame(width: 3).clipShape(Capsule())
-            VStack(alignment: .leading, spacing: 1) {
-                Text(conv.pins.count > 1 ? "Закреплено · \(conv.pins.count)" : "Закреплённое сообщение").font(Typo.body(12, .semibold)).foregroundStyle(Pal.acc)
-                Text(m.preview).font(Typo.body(13)).foregroundStyle(Pal.fg).lineLimit(1)
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 2).fill(Pal.acc).frame(width: 2.5, height: 20)
+            if let a = (m.attachments ?? []).first(where: { $0.kind == "image" || ($0.kind == "video" && $0.round != true) }) {
+                MediaTile(raw: a.url, video: false, width: 24, corner: 6, fixedHeight: 24, thumb: a.thumb)
+                    .allowsHitTesting(false)
+            }
+            HStack(spacing: 5) {
+                Text(conv.pins.count > 1 ? "Закреп \(conv.pins.count):" : "Закреп:").font(Typo.chat(11.5, .bold)).foregroundStyle(Pal.acc)
+                Text(m.preview).font(Typo.chat(12.5)).foregroundStyle(CPal.text).lineLimit(1)
             }
             Spacer(minLength: 0)
-            Button { store.pinMessage(conv.id, m, false) } label: {
-                Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Pal.fg2).frame(width: 30, height: 30).contentShape(Rectangle())
+            Button { store.pinMessage(conv.id, m, false); showChatToast("Сообщение откреплено") } label: {
+                Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(CPal.text3).frame(width: 28, height: 28).contentShape(Rectangle())
             }
             .accessibilityLabel("Открепить")
         }
-        .padding(.horizontal, 12).frame(height: 46)
+        .padding(.leading, 11).padding(.trailing, 4)
+        .frame(height: 38)
         .contentShape(Rectangle())
-        .onTapGesture { pinJump = m.id }
-        .glassRect(16, .light)
-        .transition(.move(edge: .top).combined(with: .opacity))
+        .onTapGesture { haptic(); pinJump = m.id }
+        .glassCapsule()
+        .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
     }
 
     /// Метка в шапке: крестик снимает её с клиента (с «Отменить»).
@@ -537,7 +683,18 @@ struct ChatView: View {
     private func bottom(_ conv: Conversation, _ contact: Contact) -> some View {
         let intent = currentIntent(conv)
         return VStack(spacing: 10) {
-            if let intent, let m = conv.last, !isRecActive {
+            if selectMode {
+                let picked = store.messages(conv.id).filter { selectedIds.contains($0.id) }
+                SelectionBar(count: picked.count,
+                             canDelete: !picked.isEmpty && picked.allSatisfy { canUnsend($0, conv) },
+                             onDelete: { Task { await deleteSelected(picked, conv) } },
+                             onForward: { forwardMsgs = picked })
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else {
+            if let e = editing, !isRecActive {
+                editBar(e)
+            }
+            if let intent, let m = conv.last, !isRecActive, editing == nil {
                 intentCard(intent, m, conv, contact)
             }
             if let r = replyTo, !isRecActive {
@@ -551,9 +708,12 @@ struct ChatView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             composer(conv)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
+        .animation(Springs.ios, value: selectMode)
+        .animation(Springs.ios, value: editing?.id)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: intent?.title)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: replyTo?.id)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: inputFocused)
@@ -584,6 +744,38 @@ struct ChatView: View {
         .padding(.horizontal, 14).padding(.vertical, 12)
         .glassRect(22)
         .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    /// Правка: плашка над полем ввода, как ответ; отправка сохраняет новый текст.
+    private func editBar(_ m: Message) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "pencil").font(.system(size: 15, weight: .semibold)).foregroundStyle(Pal.acc)
+            Rectangle().fill(Pal.acc).frame(width: 2.5).clipShape(Capsule())
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Изменить сообщение").font(Typo.chat(12, .semibold)).foregroundStyle(Pal.acc)
+                Text(m.preview).font(Typo.chat(13)).foregroundStyle(CPal.text2).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Button {
+                withAnimation(Springs.ios) { editing = nil }
+                draft = ""
+            } label: {
+                Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(CPal.text).frame(width: 32, height: 32).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Не изменять")
+        }
+        .padding(.horizontal, 12).frame(height: 48)
+        .glass(.light, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private func deleteSelected(_ picked: [Message], _ conv: Conversation) async {
+        var n = 0
+        for m in picked where canUnsend(m, conv) {
+            if await store.unsend(m.id, convId: conv.id) { n += 1 }
+        }
+        withAnimation(Springs.ios) { selectMode = false; selectedIds = [] }
+        if n > 0 { showChatToast(n == 1 ? "Сообщение удалено" : "Удалено: \(n)") }
     }
 
     private func replyBar(_ r: Message) -> some View {
@@ -1209,6 +1401,18 @@ struct ChatView: View {
     private func send(_ conv: Conversation) async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if let e = editing {
+            haptic(.medium)
+            if text == e.body { withAnimation(Springs.ios) { editing = nil }; draft = ""; return }
+            if await store.editMessage(e.id, text: text) {
+                let id = e.id
+                withAnimation(Springs.ios) { editing = nil; highlight = id }
+                draft = ""
+                showChatToast("Сообщение изменено")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { withAnimation { if highlight == id { highlight = nil } } }
+            }
+            return
+        }
         let reply = replyTo
         draft = ""
         store.drafts[convId] = ""
@@ -1488,15 +1692,30 @@ struct Bubble: View {
     var canUnsend = false
     var canReact = false
     var pinned = false
+    /// группа подряд идущих сообщений одной стороны: углы 18/6 и хвостик у последнего
+    var isFirst = true
+    var isLast = true
+    /// клон в меню долгого нажатия: без реакций и жестов
+    var hideReactions = false
+    var interactive = true
+    var selectMode = false
+    var selected = false
     var onReply: () -> Void = {}
     var onDelete: () -> Void = {}
     var onOpenMedia: (Int) -> Void = { _ in }
     var onQuoteTap: (String) -> Void = { _ in }
     var onReact: (String?) -> Void = { _ in }
     var onPin: () -> Void = {}
+    var onLongPress: () -> Void = {}
+    var onToggleSelect: () -> Void = {}
+    var onOpenFile: ((Attachment) -> Void)? = nil
     @State private var previewURL: URL?
     @State private var loadingFile = false
     @State private var swipe: CGFloat = 0
+    @State private var heart = 0
+
+    /// ширина медиа внутри пузыря (пузырь 268 минус поля 2,5)
+    static let mediaWidth: CGFloat = 263
 
     var body: some View {
         let out = message.isOut
@@ -1507,66 +1726,98 @@ struct Bubble: View {
         let mediaOnly: Bool = !atts.isEmpty && message.body.isEmpty && message.replyTo == nil
             && atts.allSatisfy { ($0.kind == "image" || $0.kind == "video") && $0.round != true }
         let hasMedia: Bool = atts.contains { ($0.kind == "image" || $0.kind == "video") && $0.round != true }
-        let pad: CGFloat = bare || mediaOnly || (atts.isEmpty && message.replyTo == nil) ? 0 : 4
-        HStack {
+        let tail: Bool = !bare && !mediaOnly && isLast
+        let corners = BubbleCorners.of(out: out, first: isFirst, last: isLast, tail: tail)
+        let pad: EdgeInsets = bare || mediaOnly || (atts.isEmpty && message.replyTo == nil)
+            ? EdgeInsets()
+            : (hasMedia ? EdgeInsets(top: 2.5, leading: 2.5, bottom: 2.5, trailing: 2.5) : EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+        let reactions: [Reaction] = message.reactions ?? []
+        HStack(spacing: 10) {
+            if selectMode { SelectCheck(on: selected).transition(.scale(scale: 0.6).combined(with: .opacity)) }
             if out { Spacer(minLength: 60) }
-            VStack(alignment: .leading, spacing: 4) {
-                if let q = message.replyTo {
-                    quote(q, out: out)
-                }
-                let visual: [Int] = atts.indices.filter { (atts[$0].kind == "image" || atts[$0].kind == "video") && atts[$0].round != true }
-                if visual.count > 1 {
-                    // альбом: сетка как в Telegram, время на последнем кадре
-                    AlbumGrid(ratios: visual.map { 1 / (atts[$0].aspect ?? 1) }) { k, w, h in
-                        Button { onOpenMedia(visual[k]) } label: {
-                            MediaTile(raw: atts[visual[k]].url, video: atts[visual[k]].kind == "video", width: w, corner: 0, fixedHeight: h,
-                                      thumb: atts[visual[k]].thumb)
+            VStack(alignment: out ? .trailing : .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let q = message.replyTo {
+                        quote(q, out: out)
+                    }
+                    let visual: [Int] = atts.indices.filter { (atts[$0].kind == "image" || atts[$0].kind == "video") && atts[$0].round != true }
+                    if visual.count > 1 {
+                        // альбом: мозаика как в Telegram, время на последнем кадре
+                        AlbumGrid(ratios: visual.map { 1 / (atts[$0].aspect ?? 1) }, width: Bubble.mediaWidth) { k, w, h in
+                            Button { onOpenMedia(visual[k]) } label: {
+                                MediaTile(raw: atts[visual[k]].url, video: atts[visual[k]].kind == "video", width: w, corner: 0, fixedHeight: h,
+                                          thumb: atts[visual[k]].thumb)
+                            }
+                            .buttonStyle(PressStyle())
                         }
-                        .buttonStyle(PressStyle())
+                        .clipShape(RoundedRectangle(cornerRadius: message.body.isEmpty ? 15.5 : 15.5, style: .continuous))
+                        .overlay(alignment: .bottomTrailing) { if mediaOnly { TimeOnMedia(date: message.date, out: out) } }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: mediaOnly ? 18 : 16, style: .continuous))
-                    .overlay(alignment: .bottomTrailing) { if mediaOnly { TimeOnMedia(date: message.date, out: out) } }
-                }
-                ForEach(Array(atts.enumerated()).filter { visual.count < 2 || !visual.contains($0.offset) }, id: \.offset) { i, a in
-                    attachment(a, index: i, out: out, showTime: voiceOnly, timeOnMedia: mediaOnly && i == atts.count - 1, corner: mediaOnly ? 18 : 16)
-                }
-                if !message.body.isEmpty || atts.isEmpty {
-                    textBlock(out: out)
-                        .frame(maxWidth: hasMedia ? 270 : nil, alignment: .leading)
-                    if let link = message.firstLink {
-                        LinkPreviewCard(url: link, out: out).padding(.horizontal, atts.isEmpty && message.replyTo == nil ? 6 : 0).padding(.bottom, 6)
+                    ForEach(Array(atts.enumerated()).filter { visual.count < 2 || !visual.contains($0.offset) }, id: \.offset) { i, a in
+                        attachment(a, index: i, out: out, showTime: voiceOnly, timeOnMedia: mediaOnly && i == atts.count - 1, corner: mediaOnly ? 18 : 15.5)
                     }
-                } else if !bare && !voiceOnly && !mediaOnly {
-                    // кружок и голосовое показывают время сами (капсула у круга / строка под волной)
-                    HStack { Spacer(); time(out: out) }.padding(.horizontal, 8).padding(.bottom, 2)
+                    if !message.body.isEmpty || atts.isEmpty {
+                        textBlock(out: out, inMedia: hasMedia)
+                            .frame(maxWidth: hasMedia ? Bubble.mediaWidth : nil, alignment: .leading)
+                        if let link = message.firstLink {
+                            LinkPreviewCard(url: link, out: out).padding(.horizontal, atts.isEmpty && message.replyTo == nil ? 6 : 0).padding(.bottom, 6)
+                        }
+                    } else if !bare && !voiceOnly && !mediaOnly {
+                        // кружок и голосовое показывают время сами (капсула у круга / строка под волной)
+                        HStack { Spacer(); time(out: out) }.padding(.horizontal, 8).padding(.bottom, 2)
+                    }
+                }
+                .padding(pad)
+                .background { if !bare && !mediaOnly { BubbleBackground(out: out, corners: corners, tail: tail, highlighted: highlighted) } }
+                .overlay {
+                    if (bare || mediaOnly) && highlighted {
+                        RoundedRectangle(cornerRadius: bare ? 100 : 18, style: .continuous).stroke(Pal.acc, lineWidth: 2)
+                            .shadow(color: Pal.acc.opacity(0.3), radius: 12, y: 4)
+                    }
+                }
+                .overlay(alignment: .top) { if heart > 0 { HeartBurst(key: heart).offset(y: -8) } }
+                .scaleEffect(highlighted ? 1.0 : 1.0)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    guard interactive, !selectMode, canReact else { return }
+                    haptic()
+                    heart += 1
+                    if !reactions.contains(where: { $0.mine && $0.emoji == "❤️" }) { onReact("❤️") }
+                }
+                .onLongPressGesture(minimumDuration: 0.36, maximumDistance: 9) {
+                    guard interactive, !selectMode else { return }
+                    haptic(.medium)
+                    onLongPress()
+                }
+                if !hideReactions && !reactions.isEmpty {
+                    ReactionPills(reactions: reactions, out: out) { r in
+                        guard interactive, canReact else { return }
+                        onReact(r.mine ? nil : r.emoji)
+                    }
                 }
             }
-            .padding(.horizontal, pad)
-            .padding(.vertical, pad)
-            .background { if !bare && !mediaOnly { bubbleShape(out: out) } }
-            .overlay {
-                if highlighted {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Pal.acc, lineWidth: 2)
-                }
-            }
-            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .contextMenu { menu(atts) }
-            .overlay(alignment: out ? .bottomLeading : .bottomTrailing) { reactionsRow(out: out) }
-            .padding(.bottom, (message.reactions ?? []).isEmpty ? 0 : 14)
             if !out { Spacer(minLength: 60) }
+        }
+        .overlay {
+            if selectMode {
+                Color.clear.contentShape(Rectangle()).onTapGesture { haptic(); onToggleSelect() }
+            }
         }
         .overlay(alignment: .trailing) {
             if swipe < -8 {
                 Image(systemName: "arrowshape.turn.up.left.fill")
-                    .font(.system(size: 16)).foregroundStyle(Pal.fg)
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(Pal.fg.opacity(swipe < -55 ? 0.3 : 0.15)))
-                    .offset(x: 40)
-                    .opacity(Double(min(1, -swipe / 55)))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(swipe < -50 ? Pal.onAcc : Pal.acc)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(swipe < -50 ? Pal.acc : CPal.accentSoft))
+                    .scaleEffect(0.25 + 0.89 * min(1, -swipe / 62))
+                    .offset(x: 46)
+                    .opacity(Double(min(1, -swipe / 56)))
             }
         }
         .offset(x: swipe)
-        .simultaneousGesture(swipeGesture)
+        .simultaneousGesture(swipeGesture, including: interactive && !selectMode ? .all : .subviews)
+        .animation(Springs.ios, value: selectMode)
         .quickLookPreview($previewURL)
     }
 
@@ -1576,13 +1827,13 @@ struct Bubble: View {
             .onChanged { v in
                 let dx: CGFloat = v.translation.width
                 guard dx < 0, abs(dx) > abs(v.translation.height) * 2 else { return }
-                let was: Bool = swipe < -55
-                swipe = max(-80, dx)
-                if !was && swipe < -55 { haptic() }
+                let was: Bool = swipe <= -50
+                swipe = dx < -64 ? -64 + (dx + 64) * 0.25 : dx
+                if !was && swipe <= -50 { haptic() }
             }
             .onEnded { _ in
-                if swipe < -55 { onReply() }
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { swipe = 0 }
+                if swipe <= -50 { onReply() }
+                withAnimation(Springs.ios) { swipe = 0 }
             }
     }
 
@@ -1638,19 +1889,19 @@ struct Bubble: View {
     private func quote(_ q: ReplyRef, out: Bool) -> some View {
         Button { onQuoteTap(q.id) } label: {
             HStack(spacing: 8) {
-                Rectangle().fill(Pal.acc).frame(width: 3).clipShape(Capsule())
+                Rectangle().fill(Pal.acc).frame(width: 2.5).clipShape(Capsule())
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(q.dir == "out" ? "Вы" : "Клиент").font(Typo.body(12, .semibold))
+                    Text(q.dir == "out" ? "Вы" : "Клиент").font(Typo.chat(12, .semibold))
                         .foregroundStyle(Pal.acc)
-                    Text(q.text).font(Typo.body(13)).lineLimit(2)
-                        .foregroundStyle((out ? Pal.onBubOut : Pal.fg).opacity(0.75))
+                    Text(q.text).font(Typo.chat(12.5)).lineLimit(1)
+                        .foregroundStyle((out ? CPal.bubOutText : CPal.bubInText).opacity(0.78))
                         .multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8).padding(.vertical, 6)
+            .padding(.horizontal, 8).padding(.vertical, 4.5)
             .frame(maxWidth: 260, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill((out ? Pal.onBubOut : Pal.fg).opacity(0.08)))
+            .background(UnevenRoundedRectangle(topLeadingRadius: 4, bottomLeadingRadius: 4, bottomTrailingRadius: 8, topTrailingRadius: 8, style: .continuous).fill(CPal.accentSoft))
         }
         .buttonStyle(.plain)
     }
@@ -1661,36 +1912,42 @@ struct Bubble: View {
     }
 
     private func time(out: Bool) -> some View {
-        HStack(spacing: 3) {
-            Text(Fmt.hm(message.date)).font(Typo.body(11))
-            if out { DoubleCheck(size: 10) }
+        HStack(spacing: 2.5) {
+            Text(Fmt.hm(message.date)).font(Typo.chat(11)).monospacedDigit()
+            if out { DoubleCheck(size: 10).foregroundStyle(Pal.acc) }
         }
-        .foregroundStyle((out ? Pal.onBubOut : Pal.fg).opacity(0.62))
+        .foregroundStyle(out ? CPal.bubOutMeta : CPal.bubInMeta)
     }
 
     /// Текст всегда по левому краю, перевод мелко под оригиналом, время в правом нижнем углу.
-    private func textBlock(out: Bool) -> some View {
+    /// Текст 15,5 Onest слева, перевод под тонкой чертой мелко с иконкой, время в строке справа.
+    private func textBlock(out: Bool, inMedia: Bool = false) -> some View {
         TrailingTimeLayout {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(message.body.isEmpty ? "Вложение" : message.body)
-                    .font(Typo.body(15.5))
-                    .foregroundStyle(out ? Pal.onBubOut : Pal.fg)
-                    .lineSpacing(2)
+                    .font(Typo.chat(15.5))
+                    .tracking(-0.19)
+                    .foregroundStyle(out ? CPal.bubOutText : CPal.bubInText)
+                    .lineSpacing(2.5)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 if let tr = message.translation, !tr.text.isEmpty {
-                    Text((out ? "вы написали: " : "перевод: ") + tr.text)
-                        .font(Typo.body(13))
-                        .foregroundStyle((out ? Pal.onBubOut : Pal.fg).opacity(0.6))
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Rectangle().fill(CPal.separator).frame(height: 0.75)
+                        (Text(Image(systemName: "character.bubble")).foregroundColor(Pal.acc) + Text("  " + (out ? "вы написали: " : "") + tr.text))
+                            .font(Typo.chat(12.8))
+                            .foregroundStyle(out ? CPal.bubOutMeta : CPal.text2)
+                            .lineSpacing(1.5)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             time(out: out)
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
+        .padding(.horizontal, inMedia ? 8 : 11)
+        .padding(.top, inMedia ? 7 : 7.5)
+        .padding(.bottom, inMedia ? 5.5 : 6.5)
     }
 
     @ViewBuilder private func attachment(_ a: Attachment, index: Int, out: Bool, showTime: Bool = false, timeOnMedia: Bool = false, corner: CGFloat = 16) -> some View {
@@ -1698,7 +1955,7 @@ struct Bubble: View {
         switch a.kind {
         case "image", "video" where a.round != true:
             Button { onOpenMedia(index) } label: {
-                MediaTile(raw: a.url, video: a.kind == "video", corner: corner, aspect: a.aspect, thumb: a.thumb, autoplay: a.kind == "video")
+                MediaTile(raw: a.url, video: a.kind == "video", width: Bubble.mediaWidth, corner: corner, aspect: a.aspect, thumb: a.thumb, autoplay: a.kind == "video")
                     .overlay(alignment: .bottomTrailing) { if timeOnMedia { TimeOnMedia(date: message.date, out: out) } }
             }
             .buttonStyle(PressStyle())
@@ -1725,18 +1982,40 @@ struct Bubble: View {
             .buttonStyle(PressStyle())
             .accessibilityLabel(a.round == true ? "Кружок, смотреть" : "Видео, смотреть")
         default:
-            Button { if let url { Task { await openFile(url, a) } } } label: {
-                HStack(spacing: 10) {
+            let ext: String = {
+                let e = ((a.name ?? "") as NSString).pathExtension.uppercased()
+                if !e.isEmpty { return e }
+                if a.mime == "application/pdf" { return "PDF" }
+                return "ФАЙЛ"
+            }()
+            Button {
+                // PDF открывается внутри приложения, остальное — быстрым просмотром
+                if ext == "PDF", let onOpenFile { onOpenFile(a) }
+                else if let url { Task { await openFile(url, a) } }
+            } label: {
+                HStack(spacing: 11) {
                     ZStack {
-                        Circle().fill(out ? Pal.onBubOut.opacity(0.12) : Pal.fg.opacity(0.15))
-                        if loadingFile { ProgressView() } else { Image(systemName: "doc").font(.system(size: 16)) }
+                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Pal.acc)
+                        if loadingFile { ProgressView().tint(Pal.onAcc) } else {
+                            VStack(spacing: 1) {
+                                Image(systemName: "doc.text.fill").font(.system(size: 15))
+                                Text(ext).font(Typo.chat(8.5, .bold)).lineLimit(1).minimumScaleFactor(0.6)
+                            }
+                            .foregroundStyle(Pal.onAcc)
+                        }
                     }
-                    .frame(width: 38, height: 38)
-                    Text(a.name ?? "Файл").font(Typo.body(14, .medium)).lineLimit(2)
+                    .frame(width: 44, height: 44)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(a.name ?? "Файл").font(Typo.chat(14.5, .semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                            .foregroundStyle(out ? CPal.bubOutText : CPal.bubInText)
+                        Text(ext == "PDF" ? "PDF · открыть" : "\(ext) · открыть").font(Typo.chat(12))
+                            .foregroundStyle(out ? CPal.bubOutMeta : CPal.bubInMeta)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .foregroundStyle(out ? Pal.onBubOut : Pal.fg)
-                .padding(8)
-                .frame(maxWidth: 240, alignment: .leading)
+                .padding(.horizontal, 8).padding(.vertical, 7)
+                .frame(width: 250, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())
         }
