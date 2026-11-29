@@ -248,7 +248,7 @@ struct MediaViewer: View {
             .padding(.top, 8)
             Spacer()
             if items.count > 1 && !landscape { filmstrip.padding(.bottom, 12) }
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 pill("Поделиться", "square.and.arrow.up") { Task { await prepareShare() } }
                 if current?.isVideo == false {
                     pill("Правка", "pencil.tip.crop.circle") { Task { await openEditor() } }
@@ -263,8 +263,8 @@ struct MediaViewer: View {
 
     private func pill(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: icon).font(Typo.chat(14.5, .semibold))
-                .foregroundStyle(.white).padding(.horizontal, 15).frame(height: 44)
+            Label(title, systemImage: icon).font(Typo.chat(14, .semibold)).lineLimit(1).fixedSize()
+                .foregroundStyle(.white).padding(.horizontal, 13).frame(height: 44)
         }
         .buttonStyle(PressStyle())
         .glassCapsule(interactive: true)
