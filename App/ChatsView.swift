@@ -1,5 +1,7 @@
 import SwiftUI
 
+/// Список чатов по макету v22: «Изм.» (папки или чаты), заголовок по центру, сети справа, поиск,
+/// полоса «Все · Непрочитанные · Ждут ответа · папки», у репетиторов — полоса классов.
 struct ChatsView: View {
     @Environment(Store.self) private var store
     @State private var net = "all"
@@ -9,13 +11,18 @@ struct ChatsView: View {
     @State private var showFolders = false
     @State private var found: [SearchItem] = []
     @State private var deleting: Conversation?
+    @State private var deletingMany = false
+    /// Системный фильтр: all / unread / waiting (папка — в store.chatFolder).
+    @State private var quick = "all"
 
     private func matches(_ c: Conversation, query: String) -> Bool {
         let contact: Contact? = store.contact(c.contactId)
         if c.isArchived { return false }
         if store.chatFolder != "all" && contact?.folderId != store.chatFolder { return false }
+        if quick == "unread" && c.unread == 0 { return false }
+        if quick == "waiting" && c.last?.isOut != false { return false }
         if net != "all" && c.network != net { return false }
-        if !store.matchesCollection(contact) { return false }
+        if store.tutorOn && !store.matchesCollection(contact) { return false }
         if query.isEmpty { return true }
         var parts: [String] = [store.name(contact), contact?.name ?? "", contact?.handle ?? "", contact?.phone ?? ""]
         parts.append(contentsOf: c.messages.map { $0.body })
@@ -52,48 +59,54 @@ struct ChatsView: View {
     private var title: String {
         guard store.chatSelecting else { return "Чаты" }
         let n: Int = store.chatSelected.count
-        return n == 0 ? "Выберите чаты" : "Выбрано: " + ruCount(n, "чат", "чата", "чатов")
+        return n == 0 ? "Выберите чаты" : "Выбрано: \(n)"
+    }
+
+    /// Сети, в которых у кабинета есть чаты (для меню справа).
+    private var nets: [String] {
+        var seen: [String] = []
+        for c in store.state.conversations where !seen.contains(c.network) { seen.append(c.network) }
+        return seen
     }
 
     var body: some View {
         @Bindable var store = store
         VStack(spacing: 0) {
-            if store.chatSelecting { selectHeader } else { header }
-            Text(title)
-                .font(Typo.display(30))
-                .tracking(-0.9)
-                .foregroundStyle(Pal.fg)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-                .padding(.top, 14)
-                .contentTransition(.numericText())
+            header
             search
-            chips
-            if !store.chatSelecting { collectionChips }
-            if store.chatSelecting { selectChips }
+            folderStrip
+            if store.tutorOn && (!store.classes.isEmpty || !store.groups.isEmpty) && !store.chatSelecting { classStrip }
             list
         }
-        .screenBackground(store.wall)
+        .background(Pal.bg.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(hideTabBar ? .hidden : .automatic, for: .tabBar)
         .overlay(alignment: .bottom) {
             if store.chatSelecting {
-                SelectionBar()
+                SelectionBar(onDelete: { deletingMany = true })
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .sheet(item: Binding(get: { folderSheetFor.map(IDBox.init) }, set: { folderSheetFor = $0?.id })) { box in
             FolderSheet(contactId: box.id)
         }
-        // «Папки» из чатов открываются листом поверх чатов: закрыл и остался в чатах
+        // «Изменить папки» открывается листом поверх чатов: закрыл и остался в чатах
         .sheet(isPresented: $showFolders) {
             FoldersView(onClose: { showFolders = false })
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $store.chatBatchFolderSheet) {
             BatchFolderSheet(convIds: store.chatSelected)
+        }
+        .confirmationDialog("Удалить " + ruCount(store.chatSelected.count, "чат", "чата", "чатов") + "?", isPresented: $deletingMany, titleVisibility: .visible) {
+            Button("Удалить", role: .destructive) {
+                let ids = Array(store.chatSelected)
+                store.stopSelecting()
+                Task { for id in ids { await store.deleteChat(id, everyone: false) } }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Клиенты и переписка пропадут из Sguardo. Вернуть будет нельзя.")
         }
         .task(id: q) {
             let t = q.trimmingCharacters(in: .whitespaces)
@@ -104,60 +117,94 @@ struct ChatsView: View {
             withAnimation(.easeOut(duration: 0.2)) { found = Array(r.prefix(15)) }
         }
         .chatDeleteDialog($deleting)
+        #if DEBUG
+        .onAppear {
+            let a = ProcessInfo.processInfo.arguments
+            if a.contains("-quick-unread") { quick = "unread" }
+            if a.contains("-quick-waiting") { quick = "waiting" }
+        }
+        #endif
     }
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            PillButton(action: { showFolders = true }) {
-                Image(systemName: "folder").font(.system(size: 16))
-                Text("Папки")
-            }
-            Spacer()
-            PillButton(action: {
-                withAnimation(.spring(response: 0.3)) { net = net == "all" ? "whatsapp" : (net == "whatsapp" ? "telegram" : "all") }
-            }) {
-                HStack(spacing: -4) {
-                    if net != "telegram" { Circle().fill(Color(hex: 0x25D366)).frame(width: 10, height: 10) }
-                    if net != "whatsapp" { Circle().fill(Color(hex: 0x2AABEE)).frame(width: 10, height: 10) }
+    // MARK: шапка
+
+    @ViewBuilder private var header: some View {
+        if store.chatSelecting { selectHeader } else { normalHeader }
+    }
+
+    private var normalHeader: some View {
+        ZStack {
+            Text(title).font(Typo.body(17, .semibold)).foregroundStyle(Pal.fg)
+            HStack(spacing: 8) {
+                Menu {
+                    Button { showFolders = true } label: { Label("Изменить папки", systemImage: "folder.badge.gearshape") }
+                    Button { store.startSelecting() } label: { Label("Изменить чаты", systemImage: "checkmark.circle") }
+                    if !archived.isEmpty {
+                        Button { store.open(.archive) } label: { Label("Архив", systemImage: "archivebox") }
+                    }
+                } label: {
+                    Text("Изм.").font(Typo.body(17)).foregroundStyle(Pal.fg)
+                        .padding(.horizontal, 16).frame(height: 44)
+                        .contentShape(Capsule())
+                        .glassCapsule(interactive: true)
                 }
-                Text(net == "all" ? "Все" : (net == "whatsapp" ? "WhatsApp" : "Telegram")).font(Typo.body(13, .medium))
+                .accessibilityIdentifier("chats-edit")
+                Spacer()
+                Menu {
+                    Button { net = "all" } label: { Label("Все сети", systemImage: net == "all" ? "checkmark" : "circle.grid.2x2") }
+                    ForEach(nets, id: \.self) { n in
+                        Button { net = n } label: {
+                            if net == n { Label(NetInfo.of(n).name, systemImage: "checkmark") } else { Text(NetInfo.of(n).name) }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if net == "all" {
+                            HStack(spacing: -4) {
+                                Circle().fill(Color(hex: 0x2AABEE)).frame(width: 12, height: 12)
+                                Circle().fill(Color(hex: 0x25D366)).frame(width: 12, height: 12)
+                            }
+                        } else {
+                            NetLogo(net: net, size: 16)
+                        }
+                        Text(net == "all" ? "Все" : NetInfo.of(net).name).font(Typo.body(17)).foregroundStyle(Pal.fg).lineLimit(1)
+                    }
+                    .padding(.horizontal, 14).frame(height: 44)
+                    .contentShape(Capsule())
+                    .glassCapsule(interactive: true)
+                }
             }
-            PillButton(action: { store.startSelecting() }) {
-                Image(systemName: "checkmark.circle").font(.system(size: 16))
-                Text("Выбрать")
-            }
-            .accessibilityIdentifier("chats-select")
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.top, 4)
     }
 
     private var selectHeader: some View {
         let visible: [String] = rows.map(\.id)
         let all: Bool = !visible.isEmpty && visible.allSatisfy { store.chatSelected.contains($0) }
-        return HStack(spacing: 8) {
-            PillButton(action: { store.stopSelecting() }) {
-                Text("Отменить")
-            }
-            Spacer()
-            PillButton(action: {
-                withAnimation(.spring(response: 0.3)) {
-                    if all { store.chatSelected.subtract(visible) } else { store.chatSelected.formUnion(visible) }
+        return ZStack {
+            Text(title).font(Typo.body(17, .semibold)).foregroundStyle(Pal.fg).contentTransition(.numericText())
+            HStack(spacing: 8) {
+                PillButton(action: { store.stopSelecting() }) { Text("Готово").font(Typo.body(17, .semibold)).foregroundStyle(Pal.acc) }
+                Spacer()
+                PillButton(action: {
+                    withAnimation(.spring(response: 0.3)) {
+                        if all { store.chatSelected.subtract(visible) } else { store.chatSelected.formUnion(visible) }
+                    }
+                }) {
+                    Text(all ? "Снять" : "Все").font(Typo.body(17))
                 }
-            }) {
-                Image(systemName: all ? "circle" : "checkmark.circle.fill").font(.system(size: 16))
-                Text(all ? "Снять все" : "Выбрать все")
             }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.top, 4)
     }
 
     private var search: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(Pal.fg.opacity(0.7))
-            TextField("", text: $q, prompt: Text("Поиск по клиентам и сообщениям").foregroundColor(Pal.fg3))
-                .font(Typo.body(15))
+            Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(Pal.fg2)
+            TextField("", text: $q, prompt: Text("Поиск").foregroundColor(Pal.fg2))
+                .font(Typo.body(17))
                 .foregroundStyle(Pal.fg)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -170,92 +217,99 @@ struct ChatsView: View {
         .frame(height: 40)
         .glassCapsule()
         .padding(.horizontal, 16)
-        .padding(.top, 12)
+        .padding(.top, 10)
     }
 
-    /// Ряд «Все классы · 9 класс · 10 класс · группы…»: фильтр по классам и группам, виден сразу.
-    @ViewBuilder private var collectionChips: some View {
-        if !store.classes.isEmpty || !store.groups.isEmpty {
+    // MARK: полосы фильтров
+
+    private var folderStrip: some View {
+        let base: [Conversation] = store.state.conversations.filter { !$0.isArchived && (net == "all" || $0.network == net) }
+        let unread: Int = base.filter { $0.unread > 0 }.count
+        let waiting: Int = base.filter { $0.last?.isOut == false }.count
+        return ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    Image(systemName: "graduationcap.fill").font(.system(size: 13)).foregroundStyle(Pal.fg2)
-                    Chip(text: "Все классы", on: store.collectionFilter == "all", height: 32, fontSize: 13) {
-                        withAnimation(.spring(response: 0.3)) { store.collectionFilter = "all" }
-                    }
-                    ForEach(store.classes, id: \.self) { k in
-                        Chip(text: classTitle(k), on: store.collectionFilter == "class:" + k, height: 32, fontSize: 13) {
-                            withAnimation(.spring(response: 0.3)) { store.collectionFilter = store.collectionFilter == "class:" + k ? "all" : "class:" + k }
+                HStack(spacing: 2) {
+                    stripChip("Все", count: 0, on: quick == "all" && store.chatFolder == "all") { quick = "all"; store.chatFolder = "all" }
+                        .id("all")
+                    stripChip("Непрочитанные", count: unread, on: quick == "unread") { quick = "unread"; store.chatFolder = "all" }
+                        .id("unread")
+                    stripChip("Ждут ответа", count: waiting, on: quick == "waiting") { quick = "waiting"; store.chatFolder = "all" }
+                        .id("waiting")
+                    ForEach(store.folders) { f in
+                        let n: Int = base.filter { $0.unread > 0 && store.contact($0.contactId)?.folderId == f.id }.count
+                        stripChip(f.name, count: n, dot: Color(css: f.color), on: store.chatFolder == f.id) {
+                            quick = "all"; store.chatFolder = f.id
                         }
-                    }
-                    ForEach(store.groups, id: \.self) { g in
-                        Chip(text: g, dot: Pal.lav, on: store.collectionFilter == "group:" + g, height: 32, fontSize: 13) {
-                            withAnimation(.spring(response: 0.3)) { store.collectionFilter = store.collectionFilter == "group:" + g ? "all" : "group:" + g }
-                        }
+                        .id(f.id)
                     }
                 }
+                .padding(3)
+                .glassCapsule()
                 .padding(.horizontal, 16)
                 .padding(.vertical, 2)
             }
-            .padding(.top, 8)
-        }
-    }
-
-    private var chips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                let all = store.state.conversations
-                let unreadAll = all.reduce(0) { $0 + $1.unread }
-                Chip(text: "Все", count: unreadAll > 0 ? "• \(unreadAll)" : "\(all.count)", on: store.chatFolder == "all") {
-                    withAnimation(.spring(response: 0.3)) { store.chatFolder = "all" }
-                }
-                ForEach(store.folders) { f in
-                    let inF = all.filter { store.contact($0.contactId)?.folderId == f.id }
-                    let unread = inF.reduce(0) { $0 + $1.unread }
-                    Chip(text: f.name, dot: Color(css: f.color), count: unread > 0 ? "• \(unread)" : "\(inF.count)", on: store.chatFolder == f.id) {
-                        withAnimation(.spring(response: 0.3)) { store.chatFolder = f.id }
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 2)
-        }
-        .padding(.top, 12)
-    }
-
-    /// Быстрый выбор среди видимых чатов: заменяет текущий выбор.
-    private func quickChip(_ text: String, _ ids: [String]) -> some View {
-        let set = Set(ids)
-        let on: Bool = !set.isEmpty && set == store.chatSelected
-        return Chip(text: text, count: "\(ids.count)", on: on, height: 32, fontSize: 13) {
-            withAnimation(.spring(response: 0.3)) { store.chatSelected = on ? [] : set }
-        }
-    }
-
-    private var selectChips: some View {
-        let items: [Conversation] = rows
-        let unread: [String] = items.filter { $0.unread > 0 }.map(\.id)
-        let read: [String] = items.filter { $0.unread == 0 }.map(\.id)
-        let noReply: [String] = items.filter { (c: Conversation) -> Bool in c.last?.isOut == false }.map(\.id)
-        let pinnedIds: [String] = items.filter { store.pinned.contains($0.id) }.map(\.id)
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Text("Выбрать:").font(Typo.body(13, .medium)).foregroundStyle(Pal.fg2)
-                quickChip("Непрочитанные", unread)
-                quickChip("Прочитанные", read)
-                quickChip("Без ответа", noReply)
-                if !pinnedIds.isEmpty { quickChip("Закреплённые", pinnedIds) }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 2)
+            .onChange(of: store.chatFolder) { _, id in withAnimation { proxy.scrollTo(id, anchor: .center) } }
+            .onChange(of: quick) { _, k in if k != "all" { withAnimation { proxy.scrollTo(k, anchor: .center) } } }
         }
         .padding(.top, 10)
     }
 
-    private var footerHint: String {
-        if store.chatFolder != "all", let f = store.folder(store.chatFolder), f.id != store.baseFolder?.id {
-            return "Убрать из «\(f.name)» или переложить в другую папку — свайп влево по чату. «Выбрать» сверху — сразу несколько чатов"
+    /// Классы и группы — прямо во вкладке «Чаты» (функции репетитора).
+    private var classStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                classChip("Все классы", key: "all")
+                ForEach(store.classes, id: \.self) { k in classChip(classTitle(k), key: "class:" + k) }
+                ForEach(store.groups, id: \.self) { g in classChip(g, key: "group:" + g) }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 2)
         }
-        return "Вправо по чату — закрепить, влево — папка, без звука, архив, удалить. Потяни список вниз — архив"
+        .padding(.top, 8)
+    }
+
+    private func classChip(_ text: String, key: String) -> some View {
+        let on: Bool = store.collectionFilter == key
+        return Button {
+            haptic()
+            withAnimation(.spring(response: 0.3)) { store.collectionFilter = on && key != "all" ? "all" : key }
+        } label: {
+            Text(text).font(Typo.body(15, on ? .semibold : .regular)).lineLimit(1)
+                .foregroundStyle(on ? Pal.onAcc : Pal.fg)
+                .padding(.horizontal, 14).frame(height: 32)
+                .background(Capsule().fill(on ? Pal.acc : Pal.fill))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+    }
+
+    private func stripChip(_ text: String, count: Int, dot: Color? = nil, on: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            haptic()
+            withAnimation(.spring(response: 0.3)) { action() }
+        } label: {
+            HStack(spacing: 5) {
+                if let dot { Circle().fill(dot).frame(width: 8, height: 8) }
+                Text(text).font(Typo.body(15, on ? .semibold : .regular)).foregroundStyle(Pal.fg).lineLimit(1)
+                if count > 0 { Text("\(count)").font(Typo.body(13, .semibold)).foregroundStyle(Pal.fg2).monospacedDigit() }
+            }
+            .padding(.horizontal, 12).frame(height: 34)
+            .background { if on { Capsule().fill(Pal.card2).shadow(color: .black.opacity(0.1), radius: 3, y: 1) } }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+    }
+
+    // MARK: список
+
+    private var emptyText: String {
+        if store.state.conversations.isEmpty {
+            return store.lastError ?? "Чатов пока нет. Подключите WhatsApp или Telegram в веб-версии — переписки появятся тут."
+        }
+        if !q.isEmpty { return "Ничего не нашли по запросу «\(q)»" }
+        if quick == "unread" { return "Непрочитанных нет" }
+        if quick == "waiting" { return "Все ответили, отличная работа" }
+        return "В этой папке пока нет чатов. Перенесите сюда чаты через «Изм.» или долгим нажатием."
     }
 
     private var list: some View {
@@ -263,23 +317,18 @@ struct ChatsView: View {
         let selecting: Bool = store.chatSelecting
         let arch = archived
         return List {
-            if showArchive && !arch.isEmpty && !selecting && q.isEmpty {
+            if showArchive && !arch.isEmpty && !selecting && q.isEmpty && store.chatFolder == "all" && quick == "all" {
                 Button { store.open(.archive) } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: "archivebox.fill").font(.system(size: 20)).foregroundStyle(Pal.fg)
-                            .frame(width: 52, height: 52).background(Circle().fill(Pal.fg.opacity(0.12)))
+                        Image(systemName: "archivebox.fill").font(.system(size: 22)).foregroundStyle(Pal.fg2)
+                            .frame(width: 60, height: 60).background(Circle().fill(Pal.fill))
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Архив").font(Typo.body(16, .semibold)).foregroundStyle(Pal.fg)
-                            Text(arch.map { store.name(store.contact($0.contactId)) }.joined(separator: ", ")).font(Typo.body(14)).foregroundStyle(Pal.fg2).lineLimit(1)
+                            Text("Архив").font(Typo.body(17, .semibold)).foregroundStyle(Pal.fg)
+                            Text(arch.map { store.name(store.contact($0.contactId)) }.joined(separator: ", ")).font(Typo.body(15)).foregroundStyle(Pal.fg2).lineLimit(1)
                         }
                         Spacer(minLength: 0)
-                        let n: Int = arch.reduce(0) { $0 + $1.unread }
-                        if n > 0 {
-                            Text("\(n)").font(Typo.body(12, .semibold)).foregroundStyle(Pal.page)
-                                .padding(.horizontal, 6).frame(minWidth: 22, minHeight: 22).background(Capsule().fill(Pal.fg3))
-                        }
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(RowPressStyle())
@@ -299,72 +348,61 @@ struct ChatsView: View {
                             Button { store.togglePinUndoable(conv.id) } label: {
                                 Label(conv.isPinned ? "Открепить" : "Закрепить", systemImage: conv.isPinned ? "pin.slash.fill" : "pin.fill")
                             }
-                            .tint(Color(hex: 0x1F7A63))
+                            .tint(Pal.green)
+                            if conv.unread > 0 {
+                                Button { store.markRead(conv.id) } label: { Label("Прочитано", systemImage: "checkmark.message.fill") }
+                                    .tint(Pal.gray)
+                            }
                         }
                     }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                         if !selecting { swipes(conv) }
                     }
             }
             if !found.isEmpty {
-                Text("В сообщениях").font(Typo.body(13, .semibold)).foregroundStyle(Pal.fg2)
-                    .padding(.horizontal, 14).padding(.top, 12)
+                Text("В СООБЩЕНИЯХ").font(Typo.body(13)).foregroundStyle(Pal.fg2)
+                    .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 4)
                     .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
                 ForEach(found) { f in
                     Button { store.open(.chat(f.conversationId)) } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "text.magnifyingglass").font(.system(size: 16)).foregroundStyle(Pal.acc)
-                                .frame(width: 40, height: 40).background(Circle().fill(Pal.acc.opacity(0.12)))
+                                .frame(width: 44, height: 44).background(Circle().fill(Pal.acc.opacity(0.12)))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(f.name ?? "Клиент").font(Typo.body(15, .semibold)).foregroundStyle(Pal.fg).lineLimit(1)
-                                Text(f.snippet ?? "").font(Typo.body(13.5)).foregroundStyle(Pal.fg2).lineLimit(2)
+                                Text(f.name ?? "Клиент").font(Typo.body(17, .semibold)).foregroundStyle(Pal.fg).lineLimit(1)
+                                Text(f.snippet ?? "").font(Typo.body(15)).foregroundStyle(Pal.fg2).lineLimit(2)
                             }
                             Spacer(minLength: 0)
-                            if let d = parseISO(f.at) { Text(Fmt.when(d)).font(Typo.body(12)).foregroundStyle(Pal.fg3) }
+                            if let d = parseISO(f.at) { Text(Fmt.when(d)).font(Typo.body(15)).foregroundStyle(Pal.fg2) }
                         }
-                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .padding(.horizontal, 16).padding(.vertical, 8)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(RowPressStyle())
                     .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
                 }
             }
-            if items.isEmpty {
-                EmptyNote(text: store.state.conversations.isEmpty
-                          ? (store.lastError ?? "Чатов пока нет. Подключи WhatsApp или Telegram в веб-версии — переписки появятся тут.")
-                          : (q.isEmpty ? "В этой папке пока пусто" : "Ничего не нашлось"))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            } else if !selecting {
-                Text(footerHint)
-                    .font(Typo.body(12)).foregroundStyle(Pal.fg3)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 12)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+            if items.isEmpty && found.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: q.isEmpty ? "bubble.left.and.bubble.right" : "magnifyingglass").font(.system(size: 30)).foregroundStyle(Pal.fg3)
+                    Text(emptyText).font(Typo.body(15)).foregroundStyle(Pal.fg2).multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 48).padding(.horizontal, 32)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .contentMargins(.top, 4, for: .scrollContent)
-        .contentMargins(.bottom, 24, for: .scrollContent)
+        .contentMargins(.top, 6, for: .scrollContent)
+        .contentMargins(.bottom, selecting ? 96 : 24, for: .scrollContent)
         .refreshable {
             // как в Telegram: потянуть список вниз — открыть скрытый архив
             if !archived.isEmpty { withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { showArchive = true } }
             await store.loadState(force: true)
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: items.map(\.id))
-        .background(
-            UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
-                .fill(Color.clear)
-                .glass(.dark, in: UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous))
-                .ignoresSafeArea(edges: .bottom)
-        )
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous))
-        .padding(.horizontal, 12)
-        .padding(.top, 10)
-        .ignoresSafeArea(edges: .bottom)
+        .padding(.top, 6)
     }
 
     @ViewBuilder private func menu(_ conv: Conversation) -> some View {
@@ -393,29 +431,29 @@ struct ChatsView: View {
         Button(role: .destructive) { deleting = conv } label: { Label("Удалить чат", systemImage: "trash") }
     }
 
-    /// Влево — как в Telegram: удалить, в архив, без звука.
+    /// Влево, как в макете: в архив (полный свайп), удалить, без звука; и папка, как просила владелица.
     @ViewBuilder private func swipes(_ conv: Conversation) -> some View {
-        Button { deleting = conv } label: { Label("Удалить", systemImage: "trash.fill") }
-            .tint(Color(hex: 0xB3261E))
         Button { store.toggleArchive(conv.id) } label: { Label("В архив", systemImage: "archivebox.fill") }
-            .tint(Color(hex: 0x7E8B88))
+            .tint(Pal.gray)
+        Button { deleting = conv } label: { Label("Удалить", systemImage: "trash.fill") }
+            .tint(Pal.red)
         Button { store.toggleMute(conv.id) } label: {
-            Label(conv.isMuted ? "Со звуком" : "Без звука", systemImage: conv.isMuted ? "bell.fill" : "bell.slash.fill")
+            Label(conv.isMuted ? "Звук" : "Без звука", systemImage: conv.isMuted ? "bell.fill" : "bell.slash.fill")
         }
-        .tint(Color(hex: 0xD98E2B))
-        // как в старой версии: папка прямо со свайпа, а в открытой папке ещё и «Убрать»
+        .tint(Pal.orange)
         if store.chatFolder != "all" && store.canRemoveFromFolder(conv.contactId) {
             Button { Task { await store.removeFromFolder(conv.contactId) } } label: { Label("Убрать", systemImage: "folder.badge.minus") }
-                .tint(Pal.rose)
+                .tint(Pal.indigo)
         }
         Button { folderSheetFor = conv.contactId } label: { Label("Папка", systemImage: "folder.fill") }
-            .tint(Color(hex: 0x3E7CB1))
+            .tint(Pal.blue)
     }
 }
 
-/// Панель групповых действий вместо таб-бара в режиме выбора.
+/// Панель групповых действий вместо таб-бара в режиме выбора: прочитать, закрепить, в папку, в архив, удалить.
 struct SelectionBar: View {
     @Environment(Store.self) private var store
+    var onDelete: () -> Void = {}
 
     var body: some View {
         let sel: Set<String> = store.chatSelected
@@ -423,15 +461,7 @@ struct SelectionBar: View {
         let none: Bool = sel.isEmpty
         let allPinned: Bool = !none && ids.allSatisfy { store.pinned.contains($0) }
         HStack(spacing: 2) {
-            item("folder", "В папку", disabled: none) {
-                store.chatBatchFolderSheet = true
-            }
-            item("folder.badge.minus", "Из папки", disabled: none) {
-                let cids: [String] = store.contactIds(of: sel)
-                store.stopSelecting()
-                Task { await store.removeManyFromFolders(cids) }
-            }
-            item("checkmark.message", "Прочитано", disabled: none) {
+            item("checkmark.message", "Прочитать", disabled: none) {
                 store.stopSelecting()
                 store.markReadMany(ids)
             }
@@ -439,24 +469,36 @@ struct SelectionBar: View {
                 store.stopSelecting()
                 store.pinMany(ids)
             }
+            item("folder", "В папку", disabled: none) {
+                store.chatBatchFolderSheet = true
+            }
+            item("archivebox", "В архив", disabled: none) {
+                store.stopSelecting()
+                for id in ids { store.setFlag(id, "archived", true) }
+                let st = store
+                st.show("В архиве: " + ruCount(ids.count, "чат", "чата", "чатов"), undo: {
+                    for id in ids { st.setFlag(id, "archived", false) }
+                })
+            }
+            item("trash", "Удалить", disabled: none, tint: Pal.red) { onDelete() }
         }
         .padding(4)
         .frame(height: 64)
         .glass(.bar, in: Capsule())
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16)
         .padding(.bottom, 6)
     }
 
-    private func item(_ icon: String, _ title: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+    private func item(_ icon: String, _ title: String, disabled: Bool, tint: Color = Pal.fg, action: @escaping () -> Void) -> some View {
         Button {
             haptic()
             action()
         } label: {
             VStack(spacing: 3) {
                 Image(systemName: icon).font(.system(size: 19)).frame(height: 24)
-                Text(title).font(Typo.body(11, .medium)).lineLimit(1).minimumScaleFactor(0.85)
+                Text(title).font(Typo.body(11, .medium)).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .foregroundStyle(Pal.fg.opacity(disabled ? 0.35 : 0.92))
+            .foregroundStyle(tint.opacity(disabled ? 0.35 : 0.92))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
         }
@@ -489,61 +531,52 @@ struct ChatRow: View {
                 if selecting {
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 23))
-                        .foregroundStyle(selected ? Pal.acc : Pal.fg.opacity(0.45))
+                        .foregroundStyle(selected ? Pal.acc : Pal.fg3)
                         .transition(.scale.combined(with: .opacity))
                 }
                 ZStack(alignment: .bottomTrailing) {
-                    Avatar(name: name, hue: contact?.displayHue ?? 200, url: contact?.avatar, size: 52)
+                    Avatar(name: name, hue: contact?.displayHue ?? 200, url: contact?.avatar, size: 60)
                     NetBadge(net: conv.network).offset(x: 2, y: 2)
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(name).font(Typo.body(16, .semibold)).foregroundStyle(Pal.fg).lineLimit(1)
-                        if let k = contact?.classes.first {
-                            Text(k + " кл.").font(Typo.body(11, .semibold)).foregroundStyle(Pal.acc)
-                                .padding(.horizontal, 6).padding(.vertical, 1)
-                                .background(Capsule().fill(Pal.acc.opacity(0.14)))
-                                .fixedSize()
-                        }
-                        if let c = contact, store.bookName(c) != nil {
-                            Image(systemName: "person.crop.circle.badge.checkmark").font(.system(size: 11)).foregroundStyle(Pal.acc.opacity(0.8))
-                        }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(name).font(Typo.body(17, .semibold)).foregroundStyle(Pal.fg).lineLimit(1)
                         if conv.isMuted {
-                            Image(systemName: "bell.slash.fill").font(.system(size: 11)).foregroundStyle(Pal.fg3)
+                            Image(systemName: "speaker.slash.fill").font(.system(size: 11)).foregroundStyle(Pal.fg3)
                         }
-                        if conv.isPinned {
-                            Image(systemName: "pin.fill").font(.system(size: 11)).foregroundStyle(Pal.fg3)
+                        if store.tutorOn, let k = contact?.classes.first {
+                            Text(classTitle(k)).font(Typo.body(12, .semibold)).foregroundStyle(Pal.acc)
+                                .padding(.horizontal, 6).padding(.vertical, 1)
+                                .background(Capsule().fill(Pal.acc.opacity(0.12)))
+                                .fixedSize()
                         }
                         Spacer(minLength: 4)
                         if m?.isOut == true {
-                            DoubleCheck(size: 11).foregroundStyle(Pal.mint)
+                            DoubleCheck(size: 11).foregroundStyle(Pal.acc)
                         }
-                        Text(Fmt.when(m?.date ?? contact?.first ?? Date())).font(Typo.body(13)).foregroundStyle(Pal.fg2)
+                        Text(Fmt.when(m?.date ?? contact?.first ?? Date())).font(Typo.body(15)).foregroundStyle(Pal.fg2)
                     }
-                    HStack(spacing: 8) {
+                    HStack(alignment: .top, spacing: 8) {
                         previewLine(m)
-                        Spacer(minLength: 0)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         if conv.unread > 0 {
-                            Text("\(conv.unread)").font(Typo.body(12, .semibold)).foregroundStyle(conv.isMuted ? Pal.page : Pal.onAcc)
+                            Text("\(conv.unread)").font(Typo.body(14, .semibold)).foregroundStyle(conv.isMuted ? .white : Pal.onAcc)
                                 .padding(.horizontal, 6).frame(minWidth: 22, minHeight: 22)
-                                .background(Capsule().fill(conv.isMuted ? Pal.fg3 : Pal.acc))
+                                .background(Capsule().fill(conv.isMuted ? Pal.gray : Pal.acc))
                                 .transition(.scale)
-                        }
-                    }
-                    HStack(spacing: 6) {
-                        FolderTag(folder: store.folder(contact?.folderId))
-                        ForEach(Array(((contact?.plainTags ?? []) + (contact?.groups.map { "группа:" + $0 } ?? [])).prefix(2)), id: \.self) { t in
-                            Text(tagTitle(t)).font(Typo.body(11, .medium)).foregroundStyle(Pal.fg.opacity(0.78))
-                                .padding(.horizontal, 8).padding(.vertical, 2)
-                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Pal.fg.opacity(0.08)))
-                                .lineLimit(1)
+                        } else if conv.isPinned {
+                            Image(systemName: "pin.fill").font(.system(size: 12)).foregroundStyle(Pal.fg3).rotationEffect(.degrees(45))
                         }
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(Pal.fg.opacity(selecting && selected ? 0.08 : 0))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(minHeight: 76)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Pal.line).frame(height: 0.5).padding(.leading, selecting ? 123 : 88)
+            }
+            .background(selecting && selected ? Pal.acc.opacity(0.08) : (conv.isPinned ? Pal.fill.opacity(0.35) : Color.clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPressStyle())
@@ -554,11 +587,13 @@ struct ChatRow: View {
 extension ChatRow {
     @ViewBuilder func previewLine(_ m: Message?) -> some View {
         if let t = store.typing[conv.id], Date().timeIntervalSince(t.at) < 5 {
-            Text(t.kind == "recording" ? "записывает голосовое…" : "печатает…").font(Typo.body(14)).foregroundStyle(Pal.acc).lineLimit(1)
+            Text(t.kind == "recording" ? "записывает голосовое…" : "печатает…").font(Typo.body(15)).foregroundStyle(Pal.acc).lineLimit(1)
         } else if let d = store.drafts[conv.id], !d.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            (Text("Черновик: ").foregroundColor(Pal.danger) + Text(d).foregroundColor(Pal.fg2)).font(Typo.body(14)).lineLimit(1)
+            (Text("Черновик: ").foregroundColor(Pal.red) + Text(d).foregroundColor(Pal.fg2)).font(Typo.body(15)).lineLimit(2)
+        } else if let m, m.isOut {
+            (Text("Вы: ").foregroundColor(Pal.fg) + Text(m.preview).foregroundColor(Pal.fg2)).font(Typo.body(15)).lineLimit(2)
         } else {
-            Text(rowPreview(m)).font(Typo.body(14)).foregroundStyle(Pal.fg2).lineLimit(1)
+            Text(rowPreview(m)).font(Typo.body(15)).foregroundStyle(Pal.fg2).lineLimit(2)
         }
     }
 }
@@ -615,7 +650,7 @@ struct ChatDeleteDialog: ViewModifier {
         let name = store.name(store.contact(c?.contactId))
         content.confirmationDialog("Удалить чат «\(name)»?", isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }), titleVisibility: .visible) {
             if let c {
-                if c.network == "telegram" {
+                if c.network == "telegram" || c.network == "whatsapp" {
                     Button("Удалить у меня и у собеседника", role: .destructive) { Task { await store.deleteChat(c.id, everyone: true) } }
                     Button("Удалить только у меня", role: .destructive) { Task { await store.deleteChat(c.id, everyone: false) } }
                 } else {
@@ -641,7 +676,7 @@ struct ArchiveView: View {
     var body: some View {
         let list = store.state.conversations.filter { $0.isArchived }.sorted { ($0.last?.at ?? "") > ($1.last?.at ?? "") }
         VStack(spacing: 0) {
-            TopBar(back: { store.pop() }, center: { Text("Архив").font(Typo.body(16, .semibold)).foregroundStyle(Pal.fg) }, trailing: { Color.clear.frame(width: 44, height: 44) })
+            ScreenHeader(title: "Архив")
             List {
                 if list.isEmpty {
                     EmptyNote(text: "Архив пуст. Смахни чат влево и нажми «В архив».")
@@ -660,18 +695,8 @@ struct ArchiveView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .background(
-                UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
-                    .fill(Color.clear)
-                    .glass(.dark, in: UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous))
-                    .ignoresSafeArea(edges: .bottom)
-            )
-            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous))
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .ignoresSafeArea(edges: .bottom)
         }
-        .screenBackground(store.wall)
+        .background(Pal.bg.ignoresSafeArea())
         .chatDeleteDialog($deleting)
     }
 }

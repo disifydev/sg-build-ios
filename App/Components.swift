@@ -4,14 +4,42 @@ struct NetInfo {
     let name: String
     let color: Color
     let symbol: String
+    /// Ключ сети: telegram, whatsapp, instagram, vk, max, avito, threads, tiktok.
+    let net: String
+
+    /// Логотип сети из каталога ресурсов (как в макете); nil — нет картинки, рисуем символ.
+    var logo: String? {
+        switch net {
+        case "telegram", "whatsapp", "instagram", "vk", "max", "avito": return "net-" + net
+        default: return nil
+        }
+    }
 
     static func of(_ net: String?) -> NetInfo {
         switch net {
-        case "whatsapp": return NetInfo(name: "WhatsApp", color: Color(hex: 0x25D366), symbol: "phone.fill")
-        case "instagram": return NetInfo(name: "Instagram", color: Color(hex: 0xDD2A7B), symbol: "camera.fill")
-        case "threads": return NetInfo(name: "Threads", color: Color(hex: 0x111111), symbol: "at")
-        case "tiktok": return NetInfo(name: "TikTok", color: Color(hex: 0x111111), symbol: "music.note")
-        default: return NetInfo(name: "Telegram", color: Color(hex: 0x2AABEE), symbol: "paperplane.fill")
+        case "whatsapp": return NetInfo(name: "WhatsApp", color: Color(hex: 0x25D366), symbol: "phone.fill", net: "whatsapp")
+        case "instagram": return NetInfo(name: "Instagram", color: Color(hex: 0xDD2A7B), symbol: "camera.fill", net: "instagram")
+        case "threads": return NetInfo(name: "Threads", color: Color(hex: 0x111111), symbol: "at", net: "threads")
+        case "tiktok": return NetInfo(name: "TikTok", color: Color(hex: 0x111111), symbol: "music.note", net: "tiktok")
+        case "vk": return NetInfo(name: "ВКонтакте", color: Color(hex: 0x0077FF), symbol: "v.circle.fill", net: "vk")
+        case "max": return NetInfo(name: "MAX", color: Color(hex: 0x3D5BFF), symbol: "bubble.fill", net: "max")
+        case "avito": return NetInfo(name: "Авито", color: Color(hex: 0x00AAFF), symbol: "bag.fill", net: "avito")
+        default: return NetInfo(name: "Telegram", color: Color(hex: 0x2AABEE), symbol: "paperplane.fill", net: "telegram")
+        }
+    }
+}
+
+/// Значок сети: настоящий логотип, если есть, иначе символ на цветном круге.
+struct NetLogo: View {
+    let net: String?
+    var size: CGFloat = 16
+    var body: some View {
+        let n = NetInfo.of(net)
+        if let logo = n.logo {
+            Image(logo).resizable().interpolation(.high).scaledToFit().frame(width: size, height: size)
+        } else {
+            Image(systemName: n.symbol).font(.system(size: size * 0.5, weight: .bold)).foregroundStyle(.white)
+                .frame(width: size, height: size).background(Circle().fill(n.color))
         }
     }
 }
@@ -40,26 +68,11 @@ struct Avatar: View {
 
 struct NetBadge: View {
     let net: String
+    var size: CGFloat = 20
     var body: some View {
-        let n = NetInfo.of(net)
-        Image(systemName: n.symbol)
-            .font(.system(size: 9, weight: .bold))
-            .foregroundStyle(.white)
-            .frame(width: 20, height: 20)
-            .background(Circle().fill(n.net == "instagram" ? AnyShapeStyle(LinearGradient(colors: [Color(hex: 0xF58529), Color(hex: 0xDD2A7B), Color(hex: 0x8134AF)], startPoint: .bottomLeading, endPoint: .topTrailing)) : AnyShapeStyle(n.color)))
-            .overlay(Circle().stroke(Pal.bg, lineWidth: 2))
-    }
-}
-
-extension NetInfo {
-    var net: String {
-        switch name {
-        case "WhatsApp": return "whatsapp"
-        case "Instagram": return "instagram"
-        case "Threads": return "threads"
-        case "TikTok": return "tiktok"
-        default: return "telegram"
-        }
+        NetLogo(net: net, size: size - 4)
+            .frame(width: size, height: size)
+            .background(Circle().fill(Pal.bg))
     }
 }
 

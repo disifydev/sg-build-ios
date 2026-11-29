@@ -17,6 +17,16 @@ struct Attachment: Codable, Hashable {
     let mediaId: String?
     let mime: String?
     let round: Bool?
+    /// пропорции кадра и крошечное превью (base64 JPEG) — с сервера, чтобы лента не прыгала
+    var width: Double? = nil
+    var height: Double? = nil
+    var thumb: String? = nil
+
+    /// высота / ширина, если сервер их прислал
+    var aspect: CGFloat? {
+        guard let w = width, let h = height, w > 0, h > 0 else { return nil }
+        return CGFloat(h / w)
+    }
 }
 
 struct Translation: Codable, Hashable {
@@ -144,6 +154,10 @@ struct Deal: Codable, Identifiable, Hashable {
     let status: String
     let date: String
     let dueAt: String?
+    var methodId: String? = nil
+    var lessonId: String? = nil
+    var messageId: String? = nil
+    var note: String? = nil
     var day: Date { parseISO(date) ?? .distantPast }
 }
 
@@ -232,6 +246,11 @@ struct Product: Codable, Identifiable, Hashable {
     let id: String
     let name: String
     let price: Double
+    var priceFrom: Bool? = nil
+    var sessions: Int? = nil
+    var methodId: String? = nil
+    var description: String? = nil
+    var durationMin: Int? = nil
 }
 
 struct Permissions: Codable, Hashable {
@@ -277,12 +296,19 @@ struct ScheduledList: Codable { let items: [ScheduledMessage] }
 
 struct Lesson: Codable, Identifiable, Hashable {
     let id: String
-    let conversationId: String
-    let contactId: String
+    var conversationId: String? = nil
+    var contactId: String? = nil
     let startsAt: String
     let endsAt: String
     let status: String
-    let seriesId: String?
+    var seriesId: String? = nil
+    var memberIds: [String]? = nil
+    var groupName: String? = nil
+    var title: String? = nil
+    var productId: String? = nil
+    var price: Double? = nil
+    var note: String? = nil
+    var remindMin: Int? = nil
     var start: Date { parseISO(startsAt) ?? .distantPast }
     var end: Date { parseISO(endsAt) ?? .distantPast }
     var minutes: Int { max(1, Int(end.timeIntervalSince(start) / 60)) }

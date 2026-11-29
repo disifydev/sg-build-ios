@@ -155,7 +155,7 @@ struct PaymentRow: View {
     var body: some View {
         let c = store.contact(deal.contactId)
         let conv = store.mainConversation(of: deal.contactId)
-        let method = PayBook.shared.method(PayBook.shared.dealMethod[deal.id])
+        let method = store.dealMethod(deal)
         let sub: String = [store.serviceName(deal), method?.name].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         Button { haptic(); action() } label: {
             GroupRow(first: first, sep: 74) {
@@ -227,7 +227,7 @@ struct PaymentSheet: View {
     private func content(_ d: Deal) -> some View {
         let c = store.contact(d.contactId)
         let conv = store.mainConversation(of: d.contactId)
-        let method = PayBook.shared.method(PayBook.shared.dealMethod[d.id])
+        let method = store.dealMethod(d)
         return ScrollView {
             VStack(spacing: 0) {
                 ZStack(alignment: .bottomTrailing) {
@@ -655,7 +655,7 @@ struct NewPaymentSheet: View {
             if let d = editing {
                 productId = d.productId
                 amount = String(Int(d.amount))
-                methodId = PayBook.shared.dealMethod[d.id]
+                methodId = d.methodId ?? PayBook.shared.dealMethod[d.id]
             }
         }
     }

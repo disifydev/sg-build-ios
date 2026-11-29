@@ -64,7 +64,7 @@ struct TranscribeButton: View {
                 .tgPill()
                 .overlay(Capsule().stroke(Pal.fg.opacity(expanded ? 0.55 : 0), lineWidth: 1))
         } else {
-            let fg: Color = out ? Pal.onAcc : Pal.fg
+            let fg: Color = out ? Pal.onBubOut : Pal.fg
             glyph(fg)
                 .frame(width: 38, height: 26)
                 .background(Capsule().fill(fg.opacity(expanded ? 0.26 : 0.13)))
@@ -266,7 +266,7 @@ struct AudioBubble: View {
     @State private var tr = TranscriptModel()
     @State private var wave: [Float] = []
 
-    private var fg: Color { out ? Pal.onAcc : Pal.fg }
+    private var fg: Color { out ? Pal.onBubOut : Pal.fg }
     private var curRate: Double { rateOverride ?? rate }
     private var transcript: Transcript? { message.transcript ?? store.transcripts[message.id] }
 
@@ -283,13 +283,8 @@ struct AudioBubble: View {
                 }
             }
             if tr.expanded, let t = transcript {
-                Text(TranscriptModel.text(t))
-                    .font(Typo.body(15))
-                    .foregroundStyle(fg.opacity(t.text.isEmpty ? 0.6 : 0.95))
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                CollapsibleText(text: TranscriptModel.text(t), color: fg.opacity(t.text.isEmpty ? 0.6 : 0.95))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
                     .padding(.horizontal, 4)
                     .padding(.bottom, showTime ? 0 : 2)
                     .transition(.opacity.combined(with: .move(edge: .top)))
@@ -320,9 +315,9 @@ struct AudioBubble: View {
             Image(systemName: playing ? "pause.fill" : "play.fill")
                 .font(.system(size: 19, weight: .semibold))
                 .offset(x: playing ? 0 : 1.5)
-                .foregroundStyle(out ? Pal.acc : Pal.onAcc)
+                .foregroundStyle(Pal.onAcc)
                 .frame(width: 46, height: 46)
-                .background(Circle().fill(out ? Pal.onAcc : Pal.acc))
+                .background(Circle().fill(Pal.acc))
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(playing ? "Пауза" : "Слушать голосовое")
@@ -515,6 +510,13 @@ final class ThumbCache {
 
     func cached(_ raw: String) -> UIImage? { memory.object(forKey: raw as NSString) }
 
+    /// Кадр своего только что отправленного видео/кружка — без повторной загрузки.
+    func put(_ raw: String, _ img: UIImage) {
+        memory.setObject(img, forKey: raw as NSString)
+        let path = file(raw)
+        Task.detached { if let jpg = img.jpegData(compressionQuality: 0.8) { try? jpg.write(to: path) } }
+    }
+
     private func file(_ raw: String) -> URL {
         let digest = SHA256.hash(data: Data(raw.utf8))
         let hex: String = digest.map { String(format: "%02x", $0) }.joined()
@@ -696,17 +698,12 @@ struct RoundNoteBubble: View {
     /// Расшифровка — отдельным пузырём под кругом, цвета как у текстовых пузырей.
     private func transcriptBubble(_ t: Transcript) -> some View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: out ? 18 : 6, bottomTrailingRadius: out ? 6 : 18, topTrailingRadius: 18, style: .continuous)
-        let fg: Color = out ? Pal.onAcc : Pal.fg
-        return Text(TranscriptModel.text(t))
-            .font(Typo.body(15))
-            .foregroundStyle(fg.opacity(t.text.isEmpty ? 0.6 : 1))
-            .lineSpacing(2)
-            .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
+        let fg: Color = out ? Pal.onBubOut : Pal.fg
+        return CollapsibleText(text: TranscriptModel.text(t), color: fg.opacity(t.text.isEmpty ? 0.6 : 1))
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background {
                 if out {
-                    shape.fill(Pal.acc)
+                    shape.fill(Pal.bubOut)
                 } else {
                     shape.fill(Pal.bubIn)
                         .overlay(shape.stroke(Pal.line, lineWidth: 0.5))

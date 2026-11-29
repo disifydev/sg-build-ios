@@ -58,7 +58,7 @@ struct ProfileView: View {
                     NavRow(icon: "text.bubble.fill", color: Pal.orange, title: "Шаблоны ответов", value: "\(store.state.templates.count)") { store.open(.templates) }
                     NavRow(icon: "folder.fill", color: Pal.cyan, title: "Папки", value: "\(store.folders.count)") { store.open(.folders) }
                     if store.tutorOn {
-                        NavRow(icon: "graduationcap.fill", color: Pal.purple, title: "Классы и предметы", value: classesSummary) { store.open(.lists) }
+                        NavRow(icon: "graduationcap.fill", color: Pal.purple, title: "Классы и типы встреч", value: classesSummary) { store.open(.lists) }
                     }
                 }
                 .card().padding(.top, 24)

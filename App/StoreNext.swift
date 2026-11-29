@@ -26,6 +26,7 @@ extension Store {
         switch event {
         case "delta":
             let ids = (obj?["c"] as? [String]) ?? []
+            lastDeltaAt = Date()
             Task { await loadPartial(ids) }
         case "typing":
             guard let c = obj?["c"] as? String else { return }
@@ -38,7 +39,8 @@ extension Store {
             guard let c = obj?["c"] as? String else { return }
             presence[c] = Presence(online: obj?["online"] as? Bool, lastSeen: obj?["lastSeen"] as? String)
         default:
-            if data.contains("changed") { Task { await loadState() } }
+            // за дельтой сервер всегда шлёт «changed» — диалоги уже обновлены, весь кабинет не перечитываем
+            if data.contains("changed"), Date().timeIntervalSince(lastDeltaAt) > 3 { Task { await loadState() } }
         }
     }
 
@@ -127,9 +129,28 @@ extension Store {
     /// everyone — сперва удалить сообщения и у собеседника (Telegram).
     func deleteChat(_ convId: String, everyone: Bool) async {
         guard let c = conversation(convId) else { return }
+        // У собеседника можно удалить только наши сообщения и только в Telegram и WhatsApp (как «Удалить у всех» на сайте).
+        // Его сообщения мессенджеры удалить не дают — говорим об этом прямо.
+        var okText = "Чат удалён"
         if everyone && !fixture {
-            for m in messages(convId) where m.externalId != nil {
-                _ = try? await API.send("POST", "/api/messages/delete/", json: ["messageId": m.id, "mode": "everyone"])
+            if c.network == "telegram" || c.network == "whatsapp" {
+                await loadHistory(convId)
+                let mine = messages(convId).filter { $0.isOut && $0.externalId != nil }
+                var done = 0
+                var failed = 0
+                var reason: String?
+                for m in mine {
+                    do { _ = try await API.send("POST", "/api/messages/delete/", json: ["messageId": m.id, "mode": "everyone"]); done += 1 }
+                    catch { failed += 1; reason = reason ?? friendly(error) }
+                }
+                if failed > 0 {
+                    show("У собеседника удалено \(done) из \(mine.count) ваших сообщений: " + (reason ?? "ошибка"), ok: false)
+                    return
+                }
+                okText = done > 0 ? "Удалено у вас; у собеседника удалены ваши сообщения (\(done)). Его сообщения \(NetInfo.of(c.network).name) удалить не даёт"
+                                  : "Чат удалён. Ваших сообщений у собеседника не было"
+            } else {
+                okText = "Чат удалён только у вас: \(NetInfo.of(c.network).name) не даёт удалять у собеседника"
             }
         }
         if fixture {
@@ -137,7 +158,7 @@ extension Store {
             show(everyone ? "Удалено у вас и у собеседника" : "Чат удалён")
             return
         }
-        await act(["type": "removeContact", "contactId": c.contactId], ok: everyone ? "Удалено у вас и у собеседника" : "Чат удалён")
+        await act(["type": "removeContact", "contactId": c.contactId], ok: okText)
     }
 
     func block(_ contactId: String, _ on: Bool) async {
@@ -483,6 +504,57 @@ extension Store {
             show("Занятие перенесено на " + Fmt.whenFull(start))
             return true
         } catch { show(friendly(error), ok: false); return false }
+    }
+
+    /// Сохранить встречу из формы: новая (с повтором) или правка. Без клиента — обычная встреча календаря.
+    func saveLesson(_ old: Lesson?, _ d: LessonDraft) async -> LessonSaveResult {
+        let ids = d.contactIds
+        if fixture {
+            let id = old?.id ?? "l\(Int.random(in: 1000...9999))"
+            let conv = ids.count == 1 ? mainConversation(of: ids[0])?.id : nil
+            let l = Lesson(id: id, conversationId: conv, contactId: ids.count == 1 ? ids[0] : nil, startsAt: isoString(d.start),
+                           endsAt: isoString(d.start.addingTimeInterval(Double(d.minutes) * 60)), status: old?.status ?? "planned",
+                           seriesId: old?.seriesId, memberIds: ids.count > 1 ? ids : nil, title: d.title.isEmpty ? nil : d.title)
+            if let i = lessons.firstIndex(where: { $0.id == id }) { lessons[i] = l } else { lessons.append(l) }
+            lessonSubject[id] = d.subject
+            saveSubjects()
+            show(old == nil ? "Встреча в \(Fmt.hm(d.start)) добавлена" : "Встреча сохранена")
+            return .ok
+        }
+        var json: [String: Any] = ["action": old == nil ? "add" : "update", "start": localStamp(d.start), "duration": d.minutes,
+                                   "title": d.title]
+        if let old { json["id"] = old.id }
+        if ids.count == 1, let conv = mainConversation(of: ids[0]) { json["conversationId"] = conv.id }
+        else if !ids.isEmpty { json["contactIds"] = ids }
+        if let r = d.rule { json["repeat"] = r }
+        if d.force { json["force"] = true }
+        do {
+            let (data, _) = try await API.send("POST", "/api/schedule/", json: json)
+            let newId = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["id"] as? String
+            let before = Set(lessons.map(\.id))
+            await loadLessons()
+            if let old { lessonSubject[old.id] = d.subject }
+            if let newId { lessonSubject[newId] = d.subject }
+            if old == nil && d.rule != nil {
+                for l in lessons where !before.contains(l.id) { lessonSubject[l.id] = d.subject }
+            }
+            saveSubjects()
+            show(old == nil ? (d.rule != nil ? "Встречи добавлены" : "Встреча в \(Fmt.hm(d.start)) добавлена") : "Встреча сохранена")
+            return .ok
+        } catch let e as APIError where e.status == 409 && !d.force && e.message.contains("пересекается") {
+            return .conflict(e.message + ". Сохранить всё равно?")
+        } catch {
+            show(friendly(error), ok: false)
+            return .failed
+        }
+    }
+
+    /// Как называть встречу: своё название, группа, клиент, иначе «Встреча».
+    func lessonName(_ l: Lesson) -> String {
+        if let t = l.title, !t.isEmpty { return t }
+        if let g = l.groupName, !g.isEmpty { return g }
+        if l.contactId != nil { return name(contact(l.contactId)) }
+        return subject(of: l)?.name ?? "Встреча"
     }
 
     /// Отменить (останется в истории) или удалить; following — это и все следующие в серии.

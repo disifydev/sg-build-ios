@@ -4,58 +4,126 @@ import AVFoundation
 /// Запись голосового как в Telegram: удержание — запись, влево — отмена, вверх — запись без рук,
 /// в режиме без рук можно остановить и прослушать перед отправкой. Пишем AAC m4a моно,
 /// сервер перекодирует в ogg/opus и отправляет настоящим голосовым (Telegram — voice, WhatsApp — ptt).
+///
+/// Плавность: файл и категория звука готовятся заранее (`prewarm` при открытии чата), включение микрофона
+/// и старт записи идут не на главном потоке — кнопка реагирует сразу. Время и громкость не «наблюдаемые»:
+/// их читают только полоски записи в `TimelineView`, поэтому весь экран чата не перерисовывается 10 раз в секунду.
 @MainActor
 @Observable
 final class VoiceRecorder {
     enum Phase { case idle, recording, locked, preview }
 
     var phase: Phase = .idle
-    var elapsed: TimeInterval = 0
-    var levels: [CGFloat] = []
+    @ObservationIgnored var elapsed: TimeInterval = 0
+    @ObservationIgnored var levels: [CGFloat] = []
+    /// громкость сейчас 0…1 (для пульсации кнопки)
+    @ObservationIgnored private(set) var level: CGFloat = 0
     var playing = false
     var paused = false
     var playProgress: Double = 0
     private(set) var fileURL: URL?
 
     @ObservationIgnored private var recorder: AVAudioRecorder?
+    @ObservationIgnored private var prepared: (AVAudioRecorder, URL)?
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var timer: Timer?
+    /// номер попытки: отпустили раньше, чем микрофон включился, — фоновый старт это увидит
+    @ObservationIgnored private var attempt = 0
 
-    static let maxDuration: TimeInterval = 600
+    static let maxDuration: TimeInterval = VoiceIO.maxDuration
 
     var isActive: Bool { phase != .idle }
 
-    /// Разрешение на микрофон и старт записи. false — нет доступа или не удалось начать.
-    func start() async -> Bool {
-        let granted: Bool = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
-            AVAudioApplication.requestRecordPermission { ok in c.resume(returning: ok) }
-        }
-        guard granted else { return false }
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
-            try session.setActive(true)
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("voice-\(String(UUID().uuidString.prefix(8))).m4a")
-            let settings: [String: Any] = [
-                AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-                AVSampleRateKey: 44_100,
-                AVNumberOfChannelsKey: 1,
-                AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
-            ]
-            let r = try AVAudioRecorder(url: url, settings: settings)
+    /// Время записи прямо сейчас (для таймера с сотыми).
+    var liveElapsed: TimeInterval {
+        if let r = recorder, phase == .recording || phase == .locked { return r.currentTime }
+        return elapsed
+    }
+
+    /// Заранее (при открытии чата): категория звука и готовый файл записи. Микрофон не включаем — музыка у человека не прерывается.
+    func prewarm() {
+        guard AVAudioApplication.shared.recordPermission == .granted, prepared == nil, phase == .idle else { return }
+        VoiceIO.queue.async {
+            try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+            let url = VoiceIO.newURL()
+            guard let r = try? AVAudioRecorder(url: url, settings: VoiceIO.settings) else { return }
             r.isMeteringEnabled = true
-            guard r.record(forDuration: Self.maxDuration) else { return false }
-            recorder = r
-            fileURL = url
-            elapsed = 0
-            levels = []
-            playProgress = 0
-            phase = .recording
-            startTimer()
-            return true
-        } catch {
-            return false
+            r.prepareToRecord()
+            Task { @MainActor in
+                if self.prepared == nil { self.prepared = (r, url) } else { r.deleteRecording() }
+            }
         }
+    }
+
+    /// Чат закрыт: убрать заготовку и отпустить звук.
+    func teardown() {
+        if phase != .idle { cancel() }
+        if let r = prepared?.0 { r.deleteRecording() }
+        prepared = nil
+        VoiceIO.queue.async { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+    }
+
+    /// Нажали микрофон: интерфейс записи сразу, звук включается в фоне. false — нет доступа.
+    func start() async -> Bool {
+        switch AVAudioApplication.shared.recordPermission {
+        case .denied: return false
+        case .undetermined:
+            let granted: Bool = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+                AVAudioApplication.requestRecordPermission { ok in c.resume(returning: ok) }
+            }
+            if !granted { return false }
+        default: break
+        }
+        attempt += 1
+        let my = attempt
+        elapsed = 0
+        levels = []
+        level = 0
+        playProgress = 0
+        paused = false
+        phase = .recording
+        startTimer()
+        let ready = prepared
+        prepared = nil
+        let ok: Bool = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            VoiceIO.queue.async {
+                do {
+                    let s = AVAudioSession.sharedInstance()
+                    if s.category != .playAndRecord {
+                        try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+                    }
+                    try s.setActive(true)
+                    var pair = ready
+                    if pair == nil {
+                        let url = VoiceIO.newURL()
+                        let r = try AVAudioRecorder(url: url, settings: VoiceIO.settings)
+                        r.isMeteringEnabled = true
+                        pair = (r, url)
+                    }
+                    guard let got = pair else { c.resume(returning: false); return }
+                    let r = got.0, url = got.1
+                    // первый record() после запуска иногда возвращает false — вторая попытка проходит
+                    let started = r.record(forDuration: VoiceIO.maxDuration) || r.record(forDuration: VoiceIO.maxDuration)
+                    Task { @MainActor in
+                        if started && self.attempt == my && self.phase != .idle {
+                            self.recorder = r
+                            self.fileURL = url
+                        } else {
+                            r.stop()
+                            r.deleteRecording()
+                        }
+                        c.resume(returning: started)
+                    }
+                } catch {
+                    c.resume(returning: false)
+                }
+            }
+        }
+        if !ok && attempt == my {
+            stopTimer()
+            phase = .idle
+        }
+        return ok
     }
 
     func lock() {
@@ -73,15 +141,18 @@ final class VoiceRecorder {
 
     /// Остановить запись и перейти к прослушиванию.
     func toPreview() {
+        elapsed = recorder?.currentTime ?? elapsed
         paused = false
         recorder?.stop()
         recorder = nil
+        stopTimer()
         phase = .preview
-        try? AVAudioSession.sharedInstance().setCategory(.playback)
+        VoiceIO.queue.async { try? AVAudioSession.sharedInstance().setCategory(.playback) }
     }
 
     /// Закончить запись и отдать файл (nil — слишком короткая или нет файла).
     func finish() -> URL? {
+        elapsed = recorder?.currentTime ?? elapsed
         paused = false
         recorder?.stop()
         recorder = nil
@@ -89,10 +160,13 @@ final class VoiceRecorder {
         player = nil
         stopTimer()
         let url = fileURL
+        fileURL = nil
         let long = elapsed >= 0.7
+        attempt += 1
         phase = .idle
         playing = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        afterUse()
+        if !long, let url { try? FileManager.default.removeItem(at: url) }
         return long ? url : nil
     }
 
@@ -106,11 +180,19 @@ final class VoiceRecorder {
         stopTimer()
         if let fileURL { try? FileManager.default.removeItem(at: fileURL) }
         fileURL = nil
+        attempt += 1
         phase = .idle
         playing = false
         elapsed = 0
         levels = []
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        level = 0
+        afterUse()
+    }
+
+    /// После записи: отпустить микрофон в фоне (музыка вернётся) и сразу приготовить следующий файл.
+    private func afterUse() {
+        VoiceIO.queue.async { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        prewarm()
     }
 
     func togglePlay() {
@@ -123,6 +205,7 @@ final class VoiceRecorder {
         if player == nil {
             try? AVAudioSession.sharedInstance().setCategory(.playback)
             player = try? AVAudioPlayer(contentsOf: fileURL)
+            startTimer()
         }
         player?.play()
         playing = player != nil
@@ -130,7 +213,8 @@ final class VoiceRecorder {
 
     private func startTimer() {
         stopTimer()
-        let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+        // 30 раз в секунду: замер громкости; рисуют полоски сами по частоте экрана
+        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
         RunLoop.main.add(t, forMode: .common)
@@ -148,21 +232,39 @@ final class VoiceRecorder {
                 r.updateMeters()
                 elapsed = r.currentTime
                 let db: Float = r.averagePower(forChannel: 0)
-                let level: CGFloat = max(0.06, min(1, CGFloat(pow(10, Double(db) / 40))))
-                levels.append(level)
-                if levels.count > 600 { levels.removeFirst(levels.count - 600) }
+                let raw: CGFloat = max(0.06, min(1, CGFloat(pow(10, Double(db) / 40))))
+                level = level * 0.6 + raw * 0.4
+                levels.append(raw)
+                if levels.count > 1800 { levels.removeFirst(levels.count - 1800) }
             } else if (phase == .recording || phase == .locked) && !paused {
                 // упёрлись в предел длительности — к прослушиванию
                 toPreview()
             }
         }
         if let p = player {
-            playProgress = p.duration > 0 ? p.currentTime / p.duration : 0
+            let v = p.duration > 0 ? p.currentTime / p.duration : 0
+            if abs(v - playProgress) > 0.004 { playProgress = v }
             if playing && !p.isPlaying {
                 playing = false
                 playProgress = 0
+                stopTimer()
             }
         }
+    }
+}
+
+/// Всё, что нужно записи вне главного потока: очередь, настройки файла, новый путь.
+enum VoiceIO {
+    static let maxDuration: TimeInterval = 600
+    static let queue = DispatchQueue(label: "sguardo.voice", qos: .userInteractive)
+    static let settings: [String: Any] = [
+        AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+        AVSampleRateKey: 44_100,
+        AVNumberOfChannelsKey: 1,
+        AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
+    ]
+    static func newURL() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("voice-\(String(UUID().uuidString.prefix(8))).m4a")
     }
 }
 
@@ -208,6 +310,13 @@ func durationTenths(_ t: TimeInterval) -> String {
     let s: Int = max(0, Int(t.rounded(.down)))
     let d: Int = max(0, Int((t - Double(s)) * 10))
     return String(format: "%d:%02d,%d", s / 60, s % 60, d)
+}
+
+/// «0:03,27» — с сотыми, как таймер записи в Telegram.
+func durationCenti(_ t: TimeInterval) -> String {
+    let s: Int = max(0, Int(t.rounded(.down)))
+    let c: Int = max(0, min(99, Int((t - Double(s)) * 100)))
+    return String(format: "%d:%02d,%02d", s / 60, s % 60, c)
 }
 
 func durationText(_ t: TimeInterval) -> String {

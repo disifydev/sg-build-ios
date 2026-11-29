@@ -12,15 +12,15 @@ struct LinkPreviewCard: View {
             if let p = preview, (p.title ?? "").isEmpty == false || (p.description ?? "").isEmpty == false {
                 Button { UIApplication.shared.open(url) } label: {
                     HStack(alignment: .top, spacing: 8) {
-                        Rectangle().fill(out ? Pal.onAcc.opacity(0.6) : Pal.acc).frame(width: 3).clipShape(Capsule())
+                        Rectangle().fill(out ? Pal.onBubOut.opacity(0.6) : Pal.acc).frame(width: 3).clipShape(Capsule())
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.site ?? url.host ?? "").font(Typo.body(12, .semibold))
-                                .foregroundStyle(out ? Pal.onAcc.opacity(0.85) : Pal.acc).lineLimit(1)
+                                .foregroundStyle(out ? Pal.onBubOut.opacity(0.85) : Pal.acc).lineLimit(1)
                             if let t = p.title, !t.isEmpty {
-                                Text(t).font(Typo.body(13.5, .semibold)).foregroundStyle(out ? Pal.onAcc : Pal.fg).lineLimit(2).multilineTextAlignment(.leading)
+                                Text(t).font(Typo.body(13.5, .semibold)).foregroundStyle(out ? Pal.onBubOut : Pal.fg).lineLimit(2).multilineTextAlignment(.leading)
                             }
                             if let d = p.description, !d.isEmpty {
-                                Text(d).font(Typo.body(12.5)).foregroundStyle((out ? Pal.onAcc : Pal.fg).opacity(0.7)).lineLimit(2).multilineTextAlignment(.leading)
+                                Text(d).font(Typo.body(12.5)).foregroundStyle((out ? Pal.onBubOut : Pal.fg).opacity(0.7)).lineLimit(2).multilineTextAlignment(.leading)
                             }
                         }
                         Spacer(minLength: 0)
@@ -32,7 +32,7 @@ struct LinkPreviewCard: View {
                     }
                     .padding(.horizontal, 8).padding(.vertical, 6)
                     .frame(maxWidth: 260, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill((out ? Pal.onAcc : Pal.fg).opacity(0.08)))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill((out ? Pal.onBubOut : Pal.fg).opacity(0.08)))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -140,5 +140,35 @@ struct ScheduledListSheet: View {
             }
         }
         .task { await store.loadScheduled(convId) }
+    }
+}
+
+/// «печатает» под именем в шапке, как в Telegram: слово акцентом и три точки, бегущие волной.
+struct HeaderTyping: View {
+    let kind: String
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if kind == "recording" {
+                Image(systemName: "mic.fill").font(.system(size: 9, weight: .semibold))
+            }
+            Text(kind == "recording" ? "записывает голосовое" : "печатает")
+                .font(Typo.body(11, .medium))
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
+                let t = ctx.date.timeIntervalSinceReferenceDate
+                HStack(spacing: 2) {
+                    ForEach(0..<3, id: \.self) { i in
+                        let phase = (sin((t * 2 * .pi / 1.1) - Double(i) * 0.9) + 1) / 2
+                        Circle().frame(width: 3, height: 3).opacity(0.3 + 0.7 * phase)
+                    }
+                }
+                .padding(.top, 3)
+            }
+            .frame(width: 15)
+        }
+        .foregroundStyle(Pal.acc)
+        .lineLimit(1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(kind == "recording" ? "Клиент записывает голосовое" : "Клиент печатает")
     }
 }

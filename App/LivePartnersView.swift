@@ -47,7 +47,7 @@ struct LivePartnersView: View {
                 ScrollView {
                     LazyVStack(spacing: 10) {
                         if report.partners.isEmpty {
-                            Text("В клубе пока нет партнёров").foregroundStyle(Pal.fg2)
+                            Text("У вас пока нет партнёров").foregroundStyle(Pal.fg2)
                         }
                         ForEach(report.partners.sorted { $0.leads > $1.leads }) { partner in
                             row(partner)
