@@ -59,11 +59,16 @@ struct MediaTile: View {
     var corner: CGFloat = 18
     /// ячейка альбома: размер задан снаружи
     var fixedHeight: CGFloat? = nil
+    /// высота/ширина с сервера: рамка сразу нужного размера
+    var aspect: CGFloat? = nil
+    /// крошечное превью с сервера (base64 JPEG), показывается размытым до загрузки
+    var thumb: String? = nil
     @State private var image: UIImage?
     @State private var failed = false
 
     private var height: CGFloat {
         if let fixedHeight { return fixedHeight }
+        if let aspect { return min(340, max(130, width * aspect)) }
         guard let image, image.size.width > 0 else { return width * 0.75 }
         return min(340, max(130, width * image.size.height / image.size.width))
     }
@@ -74,10 +79,14 @@ struct MediaTile: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
                     .frame(width: width, height: height)
+                    .transition(.opacity)
+            } else if let small = TinyThumb.image(thumb) {
+                // как в Telegram: размытое превью на месте фото, потом резкое поверх
+                Image(uiImage: small).resizable().scaledToFill()
+                    .frame(width: width, height: height)
+                    .blur(radius: 10, opaque: true)
             } else if failed {
                 Image(systemName: video ? "video" : "photo").font(.system(size: 26)).foregroundStyle(Pal.fg3)
-            } else {
-                ProgressView().tint(Pal.fg2)
             }
             if video {
                 Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.white)
@@ -110,6 +119,8 @@ struct PendingMedia: Identifiable, Equatable {
     var seconds: TimeInterval = 0
     var replyTo: String? = nil
     var failed = false
+    /// 0…1: сжатие и загрузка
+    var progress: Double = 0
     var preview: UIImage? = nil
     /// альбом: несколько фото и видео одним сообщением (как в Telegram, до 10)
     var album: [AlbumPart] = []
@@ -122,7 +133,7 @@ struct PendingMedia: Identifiable, Equatable {
         let preview: UIImage?
     }
 
-    static func == (a: PendingMedia, b: PendingMedia) -> Bool { a.id == b.id && a.failed == b.failed }
+    static func == (a: PendingMedia, b: PendingMedia) -> Bool { a.id == b.id && a.failed == b.failed && a.progress == b.progress }
 }
 
 /// Раскладка альбома как в Telegram: ряды по 1–3 ячейки во всю ширину пузыря.
@@ -198,7 +209,7 @@ struct PendingMediaBubble: View {
     private var spinner: some View {
         Group {
             if item.failed { Image(systemName: "exclamationmark.circle").font(.system(size: 13)).foregroundStyle(Pal.danger) }
-            else { ProgressView().controlSize(.mini).tint(Pal.onBubOut) }
+            else { UploadRing(progress: item.progress, size: 16, line: 2, color: Pal.onBubOut, cancel: nil) }
         }
     }
 
@@ -220,7 +231,7 @@ struct PendingMediaBubble: View {
             ZStack {
                 Circle().fill(LinearGradient(colors: [Pal.sky.opacity(0.5), Pal.acc.opacity(0.4)], startPoint: .topLeading, endPoint: .bottomTrailing))
                 if item.failed { Image(systemName: "exclamationmark.circle").font(.system(size: 30)).foregroundStyle(.white) }
-                else { ProgressView().controlSize(.large).tint(.white) }
+                else { UploadRing(progress: item.progress, size: 48, line: 3, color: .white, cancel: onDrop) }
             }
             .frame(width: 180, height: 180)
             .accessibilityLabel(item.failed ? "Кружок не отправился" : "Кружок отправляется")
@@ -235,7 +246,7 @@ struct PendingMediaBubble: View {
             }
             .overlay {
                 if item.failed { Image(systemName: "exclamationmark.circle").font(.system(size: 30)).foregroundStyle(.white) }
-                else { ProgressView().controlSize(.large).tint(.white) }
+                else { UploadRing(progress: item.progress, size: 48, line: 3, color: .white, cancel: onDrop) }
             }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         case .image, .video:
@@ -249,9 +260,9 @@ struct PendingMediaBubble: View {
                     Rectangle().fill(Pal.fill)
                     if let p = item.preview { Image(uiImage: p).resizable().scaledToFill().frame(width: w, height: h) }
                     else { Image(systemName: item.kind == .video ? "video" : "photo").font(.system(size: 26)).foregroundStyle(Pal.fg3) }
-                    Color.black.opacity(0.25)
+                    Color.black.opacity(0.2)
                     if item.failed { Image(systemName: "exclamationmark.circle").font(.system(size: 30)).foregroundStyle(.white) }
-                    else { ProgressView().controlSize(.large).tint(.white) }
+                    else { UploadRing(progress: item.progress, size: 48, line: 3, color: .white, cancel: onDrop) }
                 }
                 .frame(width: w, height: h)
                 .clipShape(RoundedRectangle(cornerRadius: item.text.isEmpty ? 18 : 16, style: .continuous))
@@ -425,5 +436,56 @@ struct SquareThumb: View {
             let img = video ? await ThumbCache.shared.load(raw) : await ImageLoader.shared.load(raw)
             withAnimation(.easeOut(duration: 0.2)) { image = img }
         }
+    }
+}
+
+/// Кольцо отправки как в Telegram: заполняется по мере загрузки, пока прогресса нет — медленно крутится; в центре крестик отмены.
+struct UploadRing: View {
+    let progress: Double
+    var size: CGFloat = 48
+    var line: CGFloat = 3
+    var color: Color = .white
+    var cancel: (() -> Void)?
+
+    var body: some View {
+        ZStack {
+            if cancel != nil { Circle().fill(Color.black.opacity(0.35)) }
+            TimelineView(.animation) { ctx in
+                let spin = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2 * 360
+                Circle()
+                    .trim(from: 0, to: CGFloat(max(0.08, min(1, progress))))
+                    .stroke(color, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                    .rotationEffect(.degrees(-90 + (progress < 0.02 ? spin : 0)))
+                    .padding(line + (cancel != nil ? 3 : 0))
+                    .animation(.easeOut(duration: 0.25), value: progress)
+            }
+            if let cancel {
+                Button {
+                    haptic()
+                    cancel()
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: size * 0.32, weight: .bold)).foregroundStyle(color)
+                        .frame(width: size, height: size).contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Отменить отправку")
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityValue("\(Int(progress * 100)) %")
+    }
+}
+
+/// Крошечные превью с сервера: base64 → картинка один раз, дальше из памяти.
+@MainActor
+enum TinyThumb {
+    private static let cache = NSCache<NSString, UIImage>()
+    static func image(_ b64: String?) -> UIImage? {
+        guard let b64, !b64.isEmpty else { return nil }
+        let key = b64 as NSString
+        if let c = cache.object(forKey: key) { return c }
+        guard let data = Data(base64Encoded: b64), let img = UIImage(data: data) else { return nil }
+        cache.setObject(img, forKey: key)
+        return img
     }
 }

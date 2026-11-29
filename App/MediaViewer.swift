@@ -18,14 +18,24 @@ final class ImageLoader {
 
     func cached(_ raw: String) -> UIImage? { cache.object(forKey: raw as NSString) }
 
+    /// Положить уже готовую картинку (своё только что отправленное фото) — пузырь не мигает загрузкой.
+    func put(_ raw: String, _ img: UIImage) {
+        let cost: Int = Int(img.size.width * img.size.height * img.scale * img.scale * 4)
+        cache.setObject(img, forKey: raw as NSString, cost: cost)
+    }
+
     func load(_ raw: String) async -> UIImage? {
         if let c = cached(raw) { return c }
         if let t = tasks[raw] { return await t.value }
         let t = Task<UIImage?, Never> {
             if raw.hasPrefix("fixture:") { return fixtureImage(raw) }
             guard let url = API.media(raw), let data = try? await API.download(url) else { return nil }
-            guard let img = UIImage(data: data) else { return nil }
-            return img.preparingForDisplay() ?? img
+            // раскрываем не на главном потоке и не больше 2048 px: лента не дёргается при прокрутке
+            return await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                if let img = MediaPrep.downsample(data, maxPixel: 2048) { return img.preparingForDisplay() ?? img }
+                guard let img = UIImage(data: data) else { return nil }
+                return img.preparingForDisplay() ?? img
+            }.value
         }
         tasks[raw] = t
         let img = await t.value

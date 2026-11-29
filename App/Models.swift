@@ -17,6 +17,16 @@ struct Attachment: Codable, Hashable {
     let mediaId: String?
     let mime: String?
     let round: Bool?
+    /// пропорции кадра и крошечное превью (base64 JPEG) — с сервера, чтобы лента не прыгала
+    var width: Double? = nil
+    var height: Double? = nil
+    var thumb: String? = nil
+
+    /// высота / ширина, если сервер их прислал
+    var aspect: CGFloat? {
+        guard let w = width, let h = height, w > 0, h > 0 else { return nil }
+        return CGFloat(h / w)
+    }
 }
 
 struct Translation: Codable, Hashable {

@@ -95,6 +95,7 @@ struct ChatView: View {
     @State private var highlight: String?
     @State private var pinJump: String?
     @State private var pendingMedia: [PendingMedia] = []
+    @State private var uploads: [String: Task<Void, Never>] = [:]
     @State private var sendHoldTask: Task<Void, Never>?
     /// высота панели ввода (с ответом/подсказкой) — нижний отступ ленты, чтобы последнее сообщение не пряталось под ней
     @State private var bottomH: CGFloat = 0
@@ -312,7 +313,7 @@ struct ChatView: View {
                         pendingBubble(t).id("pending-" + t)
                     }
                     ForEach(pendingMedia) { p in
-                        PendingMediaBubble(item: p, onRetry: { Task { await upload(p) } }, onDrop: { dropPending(p) })
+                        PendingMediaBubble(item: p, onRetry: { restart(p) }, onDrop: { dropPending(p) })
                             .id("pending-media-" + p.id)
                     }
                     Color.clear.frame(height: 1).id("bottom")
@@ -1232,37 +1233,87 @@ struct ChatView: View {
             pendingMedia.append(p)
             replyTo = nil
         }
-        Task { await upload(p) }
+        restart(p)
     }
 
+    private func restart(_ p: PendingMedia) {
+        uploads[p.id]?.cancel()
+        uploads[p.id] = Task { await upload(p) }
+    }
+
+    private func setProgress(_ id: String, _ v: Double) {
+        guard let i = pendingMedia.firstIndex(where: { $0.id == id }) else { return }
+        // не чаще, чем заметно глазу: лента не перерисовывается на каждый килобайт
+        if v >= 1 || v - pendingMedia[i].progress >= 0.01 { pendingMedia[i].progress = min(1, max(0, v)) }
+    }
+
+    /// Отправка как в Telegram: видео пережимается, файлы уходят с процентом (кольцо на заглушке),
+    /// своё фото сразу кладётся в кэш — настоящее сообщение встаёт на место заглушки без мигания.
     private func upload(_ p: PendingMedia) async {
-        if let i = pendingMedia.firstIndex(where: { $0.id == p.id }) { pendingMedia[i].failed = false }
+        if let i = pendingMedia.firstIndex(where: { $0.id == p.id }) {
+            pendingMedia[i].failed = false
+            pendingMedia[i].progress = 0
+        }
         if store.fixture { return }
+        struct Part { var url: URL; var name: String; var mime: String; let video: Bool; let preview: UIImage? }
+        var parts: [Part] = p.album.isEmpty
+            ? [Part(url: p.url, name: p.name, mime: p.mime, video: p.kind == .video || p.kind == .note, preview: p.preview)]
+            : p.album.map { Part(url: $0.url, name: $0.name, mime: $0.mime, video: $0.video, preview: $0.preview) }
+        let n = Double(parts.count)
+        let id = p.id
         var ok = false
         do {
             var atts: [Attachment] = []
-            if p.album.isEmpty {
-                atts.append(try await API.upload(data: try Data(contentsOf: p.url), name: p.name, mime: p.mime))
-            } else {
-                for part in p.album { atts.append(try await API.upload(data: try Data(contentsOf: part.url), name: part.name, mime: part.mime)) }
+            for k in parts.indices {
+                var part = parts[k]
+                var base = Double(k)
+                if part.video && p.kind != .note {
+                    let b0 = base
+                    if let small = await MediaPrep.video(part.url, progress: { f in setProgress(id, (b0 + f * 0.3) / n) }) {
+                        try? FileManager.default.removeItem(at: part.url)
+                        part.url = small
+                        part.name = (part.name as NSString).deletingPathExtension + ".mp4"
+                        part.mime = "video/mp4"
+                        parts[k] = part
+                    }
+                    base += 0.3
+                }
+                try Task.checkCancellation()
+                let span: Double = part.video && p.kind != .note ? 0.7 : 1
+                let b = base
+                let att = try await API.upload(file: part.url, name: part.name, mime: part.mime) { f in
+                    Task { @MainActor in setProgress(id, (b + f * span) / n) }
+                }
+                var thumb = part.preview
+                if thumb == nil && part.video { thumb = await MediaPrep.frame(part.url, maxPixel: 480) }
+                if let thumb { if part.video { ThumbCache.shared.put(att.url, thumb) } else { ImageLoader.shared.put(att.url, thumb) } }
+                atts.append(att)
             }
+            try Task.checkCancellation()
             ok = await store.send(convId, text: p.text, attachments: atts, round: p.kind == .note, replyTo: p.replyTo, translate: !p.text.isEmpty && canTranslate)
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             store.show(friendly(error), ok: false)
         }
+        uploads[id] = nil
         if ok {
+            for part in parts { try? FileManager.default.removeItem(at: part.url) }
             try? FileManager.default.removeItem(at: p.url)
-            for part in p.album { try? FileManager.default.removeItem(at: part.url) }
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { pendingMedia.removeAll { $0.id == p.id } }
-        } else if let i = pendingMedia.firstIndex(where: { $0.id == p.id }) {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { pendingMedia.removeAll { $0.id == id } }
+        } else if let i = pendingMedia.firstIndex(where: { $0.id == id }) {
             withAnimation { pendingMedia[i].failed = true }
         }
     }
 
+    /// Крестик на заглушке: отменить отправку.
     private func dropPending(_ p: PendingMedia) {
+        uploads[p.id]?.cancel()
+        uploads[p.id] = nil
         try? FileManager.default.removeItem(at: p.url)
         for part in p.album { try? FileManager.default.removeItem(at: part.url) }
-        withAnimation { pendingMedia.removeAll { $0.id == p.id } }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { pendingMedia.removeAll { $0.id == p.id } }
     }
 
     private func tempFile(_ ext: String) -> URL {
@@ -1291,28 +1342,35 @@ struct ChatView: View {
     }
 
     /// Одно фото — как раньше; несколько (до 10) — одним сообщением-альбомом, подпись из поля ввода.
+    /// Фото ужимаются и видео берутся файлами параллельно и не на главном потоке.
     private func sendPhotos(_ items: [PhotosPickerItem]) async {
         defer { photoItems = [] }
-        var parts: [PendingMedia.AlbumPart] = []
-        for (n, item) in items.prefix(10).enumerated() {
-            do {
-                guard let data = try await item.loadTransferable(type: Data.self) else { continue }
-                let isVideo = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
-                var payload = data
-                var preview: UIImage?
-                if !isVideo, let img = UIImage(data: data) {
-                    if let jpg = img.jpegData(compressionQuality: 0.85) { payload = jpg }
-                    preview = img.preparingThumbnail(of: CGSize(width: 600, height: 600 * img.size.height / max(1, img.size.width))) ?? img
+        let picked = Array(items.prefix(10))
+        let stamp = Int(Date().timeIntervalSince1970)
+        let made: [PendingMedia.AlbumPart?] = await withTaskGroup(of: (Int, PendingMedia.AlbumPart?).self) { group in
+            for (n, item) in picked.enumerated() {
+                group.addTask {
+                    let isVideo = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
+                    if isVideo {
+                        guard let movie = try? await item.loadTransferable(type: PickedMovie.self) else { return (n, nil) }
+                        let ext = movie.url.pathExtension.lowercased()
+                        let preview = await MediaPrep.frame(movie.url)
+                        return (n, PendingMedia.AlbumPart(url: movie.url, name: "video-\(stamp)-\(n).\(ext.isEmpty ? "mov" : ext)",
+                                                          mime: ext == "mp4" ? "video/mp4" : "video/quicktime", video: true, preview: preview))
+                    }
+                    guard let data = try? await item.loadTransferable(type: Data.self),
+                          let prepared = await MediaPrep.photo(data) else { return (n, nil) }
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent("send-\(String(UUID().uuidString.prefix(8))).jpg")
+                    guard (try? prepared.jpeg.write(to: url)) != nil else { return (n, nil) }
+                    return (n, PendingMedia.AlbumPart(url: url, name: "photo-\(stamp)-\(n).jpg", mime: "image/jpeg", video: false, preview: prepared.preview))
                 }
-                let url = tempFile(isVideo ? "mp4" : "jpg")
-                try payload.write(to: url)
-                if isVideo { preview = await localVideoFrame(url) }
-                parts.append(.init(url: url, name: "photo-\(Int(Date().timeIntervalSince1970))-\(n).\(isVideo ? "mp4" : "jpg")",
-                                   mime: isVideo ? "video/mp4" : "image/jpeg", video: isVideo, preview: preview))
-            } catch {
-                store.show(friendly(error), ok: false)
             }
+            var out = [PendingMedia.AlbumPart?](repeating: nil, count: picked.count)
+            for await (n, part) in group { out[n] = part }
+            return out
         }
+        let parts = made.compactMap { $0 }
+        if parts.count < picked.count { store.show("Часть файлов не удалось открыть", ok: false) }
         guard let first = parts.first else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         draft = ""
@@ -1453,7 +1511,8 @@ struct Bubble: View {
                     // альбом: сетка как в Telegram, время на последнем кадре
                     AlbumGrid(count: visual.count) { k, w, h in
                         Button { onOpenMedia(visual[k]) } label: {
-                            MediaTile(raw: atts[visual[k]].url, video: atts[visual[k]].kind == "video", width: w, corner: 0, fixedHeight: h)
+                            MediaTile(raw: atts[visual[k]].url, video: atts[visual[k]].kind == "video", width: w, corner: 0, fixedHeight: h,
+                                      thumb: atts[visual[k]].thumb)
                         }
                         .buttonStyle(PressStyle())
                     }
@@ -1631,7 +1690,7 @@ struct Bubble: View {
         switch a.kind {
         case "image", "video" where a.round != true:
             Button { onOpenMedia(index) } label: {
-                MediaTile(raw: a.url, video: a.kind == "video", corner: corner)
+                MediaTile(raw: a.url, video: a.kind == "video", corner: corner, aspect: a.aspect, thumb: a.thumb)
                     .overlay(alignment: .bottomTrailing) { if timeOnMedia { TimeOnMedia(date: message.date, out: out) } }
             }
             .buttonStyle(PressStyle())

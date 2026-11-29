@@ -510,6 +510,13 @@ final class ThumbCache {
 
     func cached(_ raw: String) -> UIImage? { memory.object(forKey: raw as NSString) }
 
+    /// Кадр своего только что отправленного видео/кружка — без повторной загрузки.
+    func put(_ raw: String, _ img: UIImage) {
+        memory.setObject(img, forKey: raw as NSString)
+        let path = file(raw)
+        Task.detached { if let jpg = img.jpegData(compressionQuality: 0.8) { try? jpg.write(to: path) } }
+    }
+
     private func file(_ raw: String) -> URL {
         let digest = SHA256.hash(data: Data(raw.utf8))
         let hex: String = digest.map { String(format: "%02x", $0) }.joined()
