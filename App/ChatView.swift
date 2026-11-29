@@ -263,7 +263,9 @@ struct ChatView: View {
             Button("Отмена", role: .cancel) { pinAsk = nil }
         }
         .fullScreenCover(item: $viewer) { v in
-            MediaViewer(items: v.items, start: v.start) { viewer = nil }
+            MediaViewer(items: v.items, start: v.start, onClose: { viewer = nil }, onEdited: { img in
+                Task { await sendEditedPhoto(img) }
+            })
                 .environment(store)
         }
         .onChange(of: cam.ready) { _, ready in
@@ -1642,6 +1644,14 @@ struct ChatView: View {
         draft = ""
         enqueue(PendingMedia(kind: first.video ? .video : .image, url: first.url, name: first.name, mime: first.mime, text: text,
                              preview: first.preview, album: parts.count > 1 ? parts : []))
+    }
+
+    /// Фото после «Правки» в просмотрщике — новым сообщением.
+    private func sendEditedPhoto(_ img: UIImage) async {
+        guard let data = img.jpegData(compressionQuality: 0.92), let prepared = await MediaPrep.photo(data) else { return }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("send-\(String(UUID().uuidString.prefix(8))).jpg")
+        guard (try? prepared.jpeg.write(to: url)) != nil else { return }
+        enqueue(PendingMedia(kind: .image, url: url, name: "photo-\(Int(Date().timeIntervalSince1970)).jpg", mime: "image/jpeg", preview: prepared.preview))
     }
 
     private func localVideoFrame(_ url: URL) async -> UIImage? {

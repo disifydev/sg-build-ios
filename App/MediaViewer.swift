@@ -128,10 +128,13 @@ struct ViewerState: Identifiable {
     let start: Int
 }
 
-/// Фото и видео переписки: листание, зум щипком и двойным тапом, смахнуть вниз — закрыть, поделиться и сохранить.
+/// Фото и видео переписки (эталон MediaViewer.tsx): листание, плёнка миниатюр, зум щипком и двойным тапом (2.15×),
+/// свой плеер (пауза, перемотка, 1× / 1.5× / 2×, звук), горизонтальный режим, «Правка» фото, смахнуть вниз — закрыть.
 struct MediaViewer: View {
     let items: [MediaItem]
     let onClose: () -> Void
+    /// отредактированное фото уходит в чат; без него — сохраняется в Фото
+    var onEdited: ((UIImage) -> Void)? = nil
     @Environment(Store.self) private var store
     @State private var index: Int
     @State private var zoomed = false
@@ -139,41 +142,67 @@ struct MediaViewer: View {
     @State private var chrome = true
     @State private var share: URLBox?
     @State private var busy = false
+    @State private var landscape = false
+    @State private var editTarget: EditImage?
 
-    init(items: [MediaItem], start: Int, onClose: @escaping () -> Void) {
+    struct EditImage: Identifiable { let id = UUID(); let image: UIImage }
+
+    init(items: [MediaItem], start: Int, onClose: @escaping () -> Void, onEdited: ((UIImage) -> Void)? = nil) {
         self.items = items
         self.onClose = onClose
+        self.onEdited = onEdited
         _index = State(initialValue: min(max(0, start), max(0, items.count - 1)))
     }
 
     var body: some View {
         let progress: CGFloat = min(1, abs(drag) / 320)
-        ZStack {
-            Color.black.opacity(Double(1 - progress * 0.85)).ignoresSafeArea()
-            TabView(selection: $index) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                    page(item, active: i == index).tag(i)
+        GeometryReader { geo in
+            ZStack {
+                Color.black.opacity(Double(1 - progress * 0.85)).ignoresSafeArea()
+                pager
+                    .frame(width: landscape ? geo.size.height : geo.size.width, height: landscape ? geo.size.width : geo.size.height)
+                    .rotationEffect(.degrees(landscape ? 90 : 0))
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .offset(y: drag)
+                    .scaleEffect(1 - progress * 0.12)
+                if chrome {
+                    controls.opacity(Double(1 - progress)).transition(.opacity)
                 }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .ignoresSafeArea()
-            .offset(y: drag)
-            .scaleEffect(1 - progress * 0.12)
-            .simultaneousGesture(dismissGesture, including: zoomed ? .subviews : .all)
-            .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }
-            if chrome {
-                controls.opacity(Double(1 - progress)).transition(.opacity)
             }
         }
         .statusBarHidden(!chrome)
         .presentationBackground(.clear)
         .sheet(item: $share) { box in ShareSheet(items: [box.url]) }
+        .fullScreenCover(item: $editTarget) { t in
+            PhotoEditorView(image: t.image) { result in
+                editTarget = nil
+                guard let result else { return }
+                if let onEdited {
+                    onEdited(result)
+                    onClose()
+                } else {
+                    Task { await saveImage(result) }
+                }
+            }
+        }
         .onChange(of: index) { _, _ in zoomed = false }
+    }
+
+    private var pager: some View {
+        TabView(selection: $index) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                page(item, active: i == index).tag(i)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .ignoresSafeArea()
+        .simultaneousGesture(dismissGesture, including: zoomed ? .subviews : .all)
+        .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }
     }
 
     @ViewBuilder private func page(_ item: MediaItem, active: Bool) -> some View {
         if item.isVideo {
-            VideoPage(item: item, active: active)
+            VideoPage(item: item, active: active, chrome: chrome)
         } else {
             ZoomPage(raw: item.raw, zoomed: $zoomed)
         }
@@ -182,11 +211,11 @@ struct MediaViewer: View {
     private var dismissGesture: some Gesture {
         DragGesture(minimumDistance: 12)
             .onChanged { v in
-                guard !zoomed, abs(v.translation.height) > abs(v.translation.width) else { return }
+                guard !zoomed, !landscape, abs(v.translation.height) > abs(v.translation.width) else { return }
                 drag = v.translation.height
             }
             .onEnded { v in
-                guard !zoomed else { return }
+                guard !zoomed, !landscape else { return }
                 let fling: CGFloat = v.predictedEndTranslation.height
                 if abs(drag) > 120 || abs(fling) > 420 {
                     onClose()
@@ -197,40 +226,83 @@ struct MediaViewer: View {
     }
 
     private var controls: some View {
-        VStack {
+        VStack(spacing: 0) {
             HStack(spacing: 10) {
                 CircleButton(system: "xmark", iconSize: 16) { onClose() }
                     .accessibilityLabel("Закрыть")
                 Spacer()
                 if items.count > 1 {
                     Text("\(index + 1) из \(items.count)")
-                        .font(Typo.body(14, .semibold)).foregroundStyle(.white)
+                        .font(Typo.chat(14, .semibold)).foregroundStyle(.white).monospacedDigit()
                         .padding(.horizontal, 14).frame(height: 36)
                         .glassCapsule()
                 }
                 Spacer()
-                Color.clear.frame(width: 44, height: 44)
+                CircleButton(system: landscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate", iconSize: 16) {
+                    haptic()
+                    withAnimation(Springs.sheet) { landscape.toggle(); zoomed = false }
+                }
+                .accessibilityLabel(landscape ? "Вертикально" : "Горизонтально")
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
             Spacer()
-            HStack(spacing: 14) {
-                Button { Task { await prepareShare() } } label: {
-                    Label("Поделиться", systemImage: "square.and.arrow.up").font(Typo.body(15, .semibold))
-                        .foregroundStyle(.white).padding(.horizontal, 18).frame(height: 46)
+            if items.count > 1 && !landscape { filmstrip.padding(.bottom, 12) }
+            HStack(spacing: 10) {
+                pill("Поделиться", "square.and.arrow.up") { Task { await prepareShare() } }
+                if current?.isVideo == false {
+                    pill("Правка", "pencil.tip.crop.circle") { Task { await openEditor() } }
                 }
-                .buttonStyle(PressStyle())
-                .glassCapsule(interactive: true)
-                Button { Task { await save() } } label: {
-                    Label("Сохранить", systemImage: "square.and.arrow.down").font(Typo.body(15, .semibold))
-                        .foregroundStyle(.white).padding(.horizontal, 18).frame(height: 46)
-                }
-                .buttonStyle(PressStyle())
-                .glassCapsule(interactive: true)
+                pill("Сохранить", "square.and.arrow.down") { Task { await save() } }
             }
             .disabled(busy)
             .overlay { if busy { ProgressView().tint(.white) } }
             .padding(.bottom, 18)
+        }
+    }
+
+    private func pill(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon).font(Typo.chat(14.5, .semibold))
+                .foregroundStyle(.white).padding(.horizontal, 15).frame(height: 44)
+        }
+        .buttonStyle(PressStyle())
+        .glassCapsule(interactive: true)
+    }
+
+    /// Плёнка миниатюр: текущая шире и в белой рамке, тап — перейти.
+    private var filmstrip: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 3) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                        Button {
+                            haptic()
+                            withAnimation(Springs.snappy) { index = i }
+                        } label: {
+                            ZStack {
+                                if item.isVideo {
+                                    Color.white.opacity(0.12)
+                                    Image(systemName: "play.fill").font(.system(size: 11)).foregroundStyle(.white)
+                                } else {
+                                    RemoteImage(raw: item.raw, quiet: true)
+                                }
+                            }
+                            .frame(width: i == index ? 44 : 30, height: 46)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color.white, lineWidth: i == index ? 2 : 0))
+                            .opacity(i == index ? 1 : 0.6)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Перейти к \(i + 1)")
+                        .id(i)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .frame(height: 50)
+            .onAppear { proxy.scrollTo(index, anchor: .center) }
+            .onChange(of: index) { _, i in withAnimation(Springs.snappy) { proxy.scrollTo(i, anchor: .center) } }
         }
     }
 
@@ -255,6 +327,31 @@ struct MediaViewer: View {
         busy = true
         defer { busy = false }
         do { share = URLBox(url: try await localFile(item)) } catch { store.show(friendly(error), ok: false) }
+    }
+
+    private func openEditor() async {
+        guard let item = current, !item.isVideo else { return }
+        busy = true
+        defer { busy = false }
+        if let img = await ImageLoader.shared.load(item.raw) {
+            editTarget = EditImage(image: img)
+        } else {
+            store.show("Фото ещё не загрузилось", ok: false)
+        }
+    }
+
+    private func saveImage(_ img: UIImage) async {
+        let status: PHAuthorizationStatus = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            store.show("Нет доступа к Фото — разреши в настройках iPhone", ok: false)
+            return
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges { _ = PHAssetChangeRequest.creationRequestForAsset(from: img) }
+            store.show("Фото сохранено")
+        } catch {
+            store.show("Не получилось сохранить", ok: false)
+        }
     }
 
     private func save() async {
@@ -314,30 +411,157 @@ private struct ZoomPage: View {
     }
 }
 
+/// Слой AVPlayer без системных контролов.
+private struct PlayerLayerView: UIViewRepresentable {
+    let player: AVPlayer
+    var fill = false
+
+    final class LayerHost: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+
+    func makeUIView(context: Context) -> LayerHost {
+        let v = LayerHost()
+        v.playerLayer.player = player
+        v.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+        v.backgroundColor = .clear
+        return v
+    }
+
+    func updateUIView(_ v: LayerHost, context: Context) {
+        if v.playerLayer.player !== player { v.playerLayer.player = player }
+    }
+}
+
+/// Позиция ролика: обновляется наблюдателем AVPlayer, не трогая состояние вью из фонового потока.
+@MainActor @Observable
+private final class PlaybackClock {
+    var time: Double = 0
+    var duration: Double = 0
+    var ended = false
+}
+
+/// Видео со своим плеером: пауза, перемотка ползунком, скорость 1× / 1.5× / 2×, звук.
 private struct VideoPage: View {
     let item: MediaItem
     let active: Bool
+    let chrome: Bool
     @State private var player: AVPlayer?
+    @State private var clock = PlaybackClock()
+    @State private var playing = false
+    @State private var muted = false
+    @State private var rate: Float = 1
+    @State private var scrubbing = false
+    @State private var scrubTime: Double = 0
+    @State private var observer: Any?
 
     var body: some View {
         ZStack {
             if let player {
-                VideoPlayer(player: player)
+                PlayerLayerView(player: player, fill: item.round)
                     .frame(maxWidth: item.round ? 340 : .infinity, maxHeight: item.round ? 340 : .infinity)
                     .clipShape(item.round ? AnyShape(Circle()) : AnyShape(Rectangle()))
+                if !playing {
+                    Button { toggle() } label: {
+                        Image(systemName: "play.fill").font(.system(size: 26)).foregroundStyle(.white)
+                            .frame(width: 68, height: 68)
+                    }
+                    .glass(.dark, in: Circle(), interactive: true)
+                    .accessibilityLabel("Воспроизвести")
+                    .transition(.scale.combined(with: .opacity))
+                }
             } else {
                 ProgressView().tint(.white)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear {
-            guard player == nil, let url = API.media(item.raw), !item.raw.hasPrefix("fixture:") else { return }
-            try? AVAudioSession.sharedInstance().setCategory(.playback)
-            player = AVPlayer(playerItem: AVPlayerItem(asset: AVURLAsset(url: url, options: API.assetOptions(for: url))))
-            if active { player?.play() }
+        .overlay(alignment: .bottom) {
+            if chrome, player != nil { bar.padding(.bottom, 136).transition(.opacity) }
         }
-        .onChange(of: active) { _, on in if on { player?.play() } else { player?.pause() } }
-        .onDisappear { player?.pause() }
+        .onAppear(perform: setup)
+        .onChange(of: active) { _, on in if on { play() } else { pause() } }
+        .onChange(of: clock.ended) { _, e in
+            if e { withAnimation(.easeOut(duration: 0.15)) { playing = false }; player?.seek(to: .zero); clock.ended = false }
+        }
+        .onDisappear {
+            pause()
+            if let observer { player?.removeTimeObserver(observer) }
+            observer = nil
+        }
+    }
+
+    private var bar: some View {
+        HStack(spacing: 10) {
+            Button { toggle() } label: {
+                Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 15, weight: .semibold)).frame(width: 30, height: 30)
+            }
+            .accessibilityLabel(playing ? "Пауза" : "Воспроизвести")
+            Text(fmt(scrubbing ? scrubTime : clock.time)).font(Typo.chat(12, .medium)).monospacedDigit()
+            Slider(value: Binding(get: { scrubbing ? scrubTime : clock.time }, set: { scrubTime = $0 }),
+                   in: 0...max(clock.duration, 0.1)) { editing in
+                if editing { scrubTime = clock.time }
+                scrubbing = editing
+                if !editing {
+                    clock.time = scrubTime
+                    player?.seek(to: CMTime(seconds: scrubTime, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                }
+            }
+            .tint(.white)
+            Text(fmt(clock.duration)).font(Typo.chat(12, .medium)).monospacedDigit()
+            Button {
+                haptic()
+                rate = rate == 1 ? 1.5 : (rate == 1.5 ? 2 : 1)
+                if playing { player?.rate = rate }
+            } label: {
+                Text(rate == 1 ? "1×" : (rate == 1.5 ? "1.5×" : "2×")).font(Typo.chat(12.5, .bold)).frame(minWidth: 34, minHeight: 30)
+            }
+            .accessibilityLabel("Скорость")
+            Button { muted.toggle(); player?.isMuted = muted } label: {
+                Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.system(size: 14, weight: .semibold)).frame(width: 30, height: 30)
+            }
+            .accessibilityLabel(muted ? "Включить звук" : "Выключить звук")
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12).frame(height: 46)
+        .glassCapsule(.dark)
+        .padding(.horizontal, 14)
+    }
+
+    private func setup() {
+        guard player == nil, let url = API.media(item.raw), !item.raw.hasPrefix("fixture:") else { return }
+        try? AVAudioSession.sharedInstance().setCategory(.playback)
+        let p = AVPlayer(playerItem: AVPlayerItem(asset: AVURLAsset(url: url, options: API.assetOptions(for: url))))
+        let c = clock
+        observer = p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak p] t in
+            let now = t.seconds.isFinite ? t.seconds : 0
+            let d = p?.currentItem?.duration.seconds ?? 0
+            MainActor.assumeIsolated {
+                c.time = now
+                if d.isFinite, d > 0 { c.duration = d }
+                if c.duration > 0, now >= c.duration - 0.05, (p?.rate ?? 0) == 0 { c.ended = true }
+            }
+        }
+        player = p
+        if active { play() }
+    }
+
+    private func toggle() { haptic(); if playing { pause() } else { play() } }
+
+    private func play() {
+        guard let player else { return }
+        player.playImmediately(atRate: rate)
+        withAnimation(.easeOut(duration: 0.15)) { playing = true }
+    }
+
+    private func pause() {
+        player?.pause()
+        withAnimation(.easeOut(duration: 0.15)) { playing = false }
+    }
+
+    private func fmt(_ s: Double) -> String {
+        let v = Int(max(0, s.isFinite ? s : 0))
+        return String(format: "%d:%02d", v / 60, v % 60)
     }
 }
 
@@ -407,8 +631,8 @@ struct ZoomableImage: UIViewRepresentable {
                 sv.setZoomScale(1, animated: true)
             } else {
                 let p: CGPoint = g.location(in: imageView)
-                let w: CGFloat = sv.bounds.width / 2.5
-                let h: CGFloat = sv.bounds.height / 2.5
+                let w: CGFloat = sv.bounds.width / 2.15
+                let h: CGFloat = sv.bounds.height / 2.15
                 sv.zoom(to: CGRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: h), animated: true)
             }
         }
