@@ -142,13 +142,16 @@ struct ChatView: View {
                 withAnimation(.spring(response: 0.4).delay(0.3)) { trHint = true }
             }
             if let d = store.drafts[convId] { draft = d }
+            // микрофон и камера кружка готовятся заранее — запись по касанию стартует сразу
+            recorder.prewarm()
+            if store.conversation(convId)?.network == "telegram" { cam.warm() }
             #if DEBUG
             applyFixtureScreen()
             #endif
         }
         .onDisappear {
             store.saveDraft(convId, draft)
-            if recorder.isActive { recorder.cancel() }
+            recorder.teardown()
             if notePhase != .idle { closeNote() }
         }
         .task {
@@ -758,12 +761,9 @@ struct ChatView: View {
     private var recordingBar: some View {
         let cancelProgress: Double = Double(min(1, max(0, -dragX / 110)))
         return HStack(spacing: 10) {
-            Circle().fill(Pal.danger).frame(width: 10, height: 10)
-                .opacity(Int(recElapsed * 2) % 2 == 0 ? 1 : 0.35)
-            Text(durationTenths(recElapsed)).font(Typo.body(15, .medium)).monospacedDigit().foregroundStyle(Pal.fg)
-                .lineLimit(1).fixedSize()
+            liveTime(note: notePhase != .idle, dot: 10)
             if notePhase == .idle {
-                LevelBars(levels: recorder.levels, count: 14).opacity(1 - cancelProgress)
+                liveLevels(count: 14).opacity(1 - cancelProgress)
             }
             Spacer(minLength: 4)
             HStack(spacing: 4) {
@@ -776,6 +776,25 @@ struct ChatView: View {
         .padding(.horizontal, 16)
         .frame(height: 44)
         .glass(.light, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    /// Мигающая точка и время с сотыми (0:03,27): обновляются с частотой экрана, остальной экран не трогают.
+    private func liveTime(note: Bool, dot: CGFloat) -> some View {
+        TimelineView(.animation) { _ in
+            let t: TimeInterval = note ? cam.liveElapsed : recorder.liveElapsed
+            HStack(spacing: 10) {
+                Circle().fill(Pal.danger).frame(width: dot, height: dot)
+                    .opacity(0.35 + 0.65 * (0.5 + 0.5 * cos(t * .pi * 2)))
+                Text(durationCenti(t)).font(Typo.body(15, .medium)).monospacedDigit().foregroundStyle(Pal.fg)
+                    .lineLimit(1).fixedSize()
+            }
+        }
+    }
+
+    private func liveLevels(count: Int) -> some View {
+        TimelineView(.animation) { _ in
+            LevelBars(levels: recorder.levels, count: count)
+        }
     }
 
     private var lockHint: some View {
@@ -798,9 +817,7 @@ struct ChatView: View {
                     Image(systemName: "trash").font(.system(size: 17)).foregroundStyle(Pal.danger).frame(width: 36, height: 36).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Удалить кружок")
-                Circle().fill(Pal.danger).frame(width: 9, height: 9)
-                    .opacity(Int(cam.elapsed * 2) % 2 == 0 ? 1 : 0.35)
-                Text(durationText(cam.elapsed)).font(Typo.body(15, .medium)).monospacedDigit().foregroundStyle(Pal.fg)
+                liveTime(note: true, dot: 9)
                 Text("кружок · без рук").font(Typo.body(14)).foregroundStyle(Pal.fg2).lineLimit(1)
                 Spacer(minLength: 0)
             }
@@ -818,11 +835,8 @@ struct ChatView: View {
                 Image(systemName: "trash").font(.system(size: 17)).foregroundStyle(Pal.danger).frame(width: 36, height: 36).contentShape(Rectangle())
             }
             .accessibilityLabel("Удалить запись")
-            Circle().fill(Pal.danger).frame(width: 9, height: 9)
-                .opacity(Int(recorder.elapsed * 2) % 2 == 0 ? 1 : 0.35)
-            Text(durationTenths(recorder.elapsed)).font(Typo.body(15, .medium)).monospacedDigit().foregroundStyle(Pal.fg)
-                .lineLimit(1).fixedSize()
-            LevelBars(levels: recorder.levels, count: 12).opacity(recorder.paused ? 0.4 : 1).clipped()
+            liveTime(note: false, dot: 9)
+            liveLevels(count: 12).opacity(recorder.paused ? 0.4 : 1).clipped()
             Spacer(minLength: 0)
             Button { recorder.togglePause() } label: {
                 Image(systemName: recorder.paused ? "mic.fill" : "pause.fill").font(.system(size: 14)).foregroundStyle(Pal.fg).frame(width: 34, height: 34)
@@ -900,7 +914,18 @@ struct ChatView: View {
         .contentShape(Circle())
         .glass(.light, in: Circle(), interactive: true)
         // стекло двигается вместе с кнопкой: без «второго кружка» за красным микрофоном
-        .scaleEffect(recording ? 1.25 : 1)
+        // как в Telegram: кнопка раздувается и дышит в такт голосу
+        .background {
+            if recording {
+                TimelineView(.animation) { _ in
+                    Circle().fill(Pal.danger.opacity(0.22))
+                        .scaleEffect(1.25 + recorder.level * 0.85)
+                        .animation(.easeOut(duration: 0.12), value: recorder.level)
+                }
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
+        }
+        .scaleEffect(recording ? 1.7 : 1)
         .offset(x: recording ? min(0, dragX) : 0, y: recording ? min(0, dragY) : 0)
         .gesture(holdGesture(conv, canNote: canNote, sendMode: sendMode, hasText: hasText))
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: sendMode)
@@ -1054,7 +1079,7 @@ struct ChatView: View {
             closeNote()
             return
         }
-        let tooShort: Bool = !cam.recording || (finish == .send && cam.elapsed < 0.8)
+        let tooShort: Bool = !cam.recording || (finish == .send && cam.liveElapsed < 0.8)
         if tooShort {
             if finish != .discard { store.show("Слишком коротко — держи кнопку дольше", ok: false) }
             noteFinish = .discard
@@ -1103,7 +1128,8 @@ struct ChatView: View {
     @ViewBuilder private var noteOverlay: some View {
         if notePhase != .idle {
             ZStack(alignment: .bottom) {
-                Color.black.opacity(0.5).ignoresSafeArea()
+                // как в Telegram: чат за кружком размыт
+                Rectangle().fill(.ultraThinMaterial).overlay(Color.black.opacity(0.25)).ignoresSafeArea()
                     .allowsHitTesting(notePhase != .recording)
                 VStack(spacing: 16) {
                     noteCircle
@@ -1126,18 +1152,20 @@ struct ChatView: View {
 
     private var noteCircle: some View {
         let side: CGFloat = 240
-        let progress: Double = min(1, cam.elapsed / CameraModel.maxDuration)
         return ZStack {
             Circle().fill(Pal.fg.opacity(0.08))
             noteCircleContent
                 .frame(width: side, height: side)
                 .clipShape(Circle())
             Circle().stroke(Pal.fg.opacity(0.18), lineWidth: 4).padding(-7)
-            Circle()
-                .trim(from: 0, to: CGFloat(progress))
-                .stroke(Pal.acc, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .padding(-7)
+            TimelineView(.animation) { _ in
+                let progress: Double = min(1, (notePhase == .preview ? cam.elapsed : cam.liveElapsed) / CameraModel.maxDuration)
+                Circle()
+                    .trim(from: 0, to: CGFloat(progress))
+                    .stroke(Pal.acc, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            .padding(-7)
         }
         .frame(width: side, height: side)
         .shadow(color: .black.opacity(0.35), radius: 18, y: 6)
@@ -1151,10 +1179,8 @@ struct ChatView: View {
         } else if cam.ready {
             CameraPreview(session: cam.session)
         } else {
-            ZStack {
-                Color.black.opacity(0.4)
-                ProgressView().tint(Pal.fg)
-            }
+            // камера включается за доли секунды — без крутилки, просто тёмный круг
+            LinearGradient(colors: [Color.black.opacity(0.55), Color.black.opacity(0.35)], startPoint: .top, endPoint: .bottom)
         }
     }
 
@@ -1185,7 +1211,7 @@ struct ChatView: View {
     }
 
     private func sendVoice() async {
-        let sec = recorder.elapsed
+        let sec = recorder.liveElapsed
         guard let url = recorder.finish() else {
             store.show("Слишком коротко — держи кнопку дольше", ok: false)
             return

@@ -7,17 +7,30 @@ import AVKit
 final class CameraModel: NSObject, ObservableObject, AVCaptureFileOutputRecordingDelegate {
     @Published var ready = false
     @Published var recording = false
-    @Published var elapsed: TimeInterval = 0
+    /// длительность готового кружка; во время записи — `liveElapsed` (не публикуется, чтобы экран чата не перерисовывался)
+    var elapsed: TimeInterval = 0
     @Published var outputURL: URL?
     @Published var problem: String?
 
     let session = AVCaptureSession()
     private let output = AVCaptureMovieFileOutput()
     private let queue = DispatchQueue(label: "sguardo.camera")
-    private var timer: Timer?
     private var startedAt: Date?
     private var configured = false
     static let maxDuration: Double = 60
+
+    /// Время записи прямо сейчас.
+    var liveElapsed: TimeInterval {
+        guard recording, let s = startedAt else { return elapsed }
+        return min(Self.maxDuration, Date().timeIntervalSince(s))
+    }
+
+    /// Заранее (чат Telegram открыт): настроить камеру без запуска, чтобы по нажатию картинка пошла сразу.
+    func warm() {
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
+        let audio = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        queue.async { self.configure(audio: audio, run: false) }
+    }
 
     func prepare() {
         Task { @MainActor in
@@ -27,12 +40,13 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureFileOutputRecordin
                 self.problem = "Нет доступа к камере — разреши в настройках iPhone"
                 return
             }
-            self.queue.async { self.configure(audio: audio) }
+            self.queue.async { self.configure(audio: audio, run: true) }
         }
     }
 
-    private func configure(audio: Bool) {
+    private func configure(audio: Bool, run: Bool) {
         if configured {
+            guard run else { return }
             if !session.isRunning { session.startRunning() }
             DispatchQueue.main.async { self.ready = self.session.isRunning }
             return
@@ -57,6 +71,7 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureFileOutputRecordin
             if c.isVideoRotationAngleSupported(90) { c.videoRotationAngle = 90 }
         }
         session.commitConfiguration()
+        guard run else { return }
         session.startRunning()
         DispatchQueue.main.async { self.ready = self.session.isRunning }
     }
@@ -69,13 +84,6 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureFileOutputRecordin
         recording = true
         elapsed = 0
         startedAt = Date()
-        timer?.invalidate()
-        let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
-            guard let self, let s = self.startedAt else { return }
-            self.elapsed = min(Self.maxDuration, Date().timeIntervalSince(s))
-        }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
     }
 
     func stop() {
@@ -109,7 +117,6 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureFileOutputRecordin
     }
 
     func shutdown() {
-        timer?.invalidate()
         ready = false
         queue.async {
             if self.output.isRecording { self.output.stopRecording() }
@@ -122,7 +129,7 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureFileOutputRecordin
         let ns = error as NSError?
         let finished: Bool = error == nil || (ns?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool) == true
         DispatchQueue.main.async {
-            self.timer?.invalidate()
+            if let s = self.startedAt { self.elapsed = min(Self.maxDuration, Date().timeIntervalSince(s)) }
             self.recording = false
             if finished {
                 self.outputURL = outputFileURL
