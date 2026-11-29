@@ -412,7 +412,7 @@ private struct ZoomPage: View {
 }
 
 /// Слой AVPlayer без системных контролов.
-private struct PlayerLayerView: UIViewRepresentable {
+private struct ViewerPlayerLayer: UIViewRepresentable {
     let player: AVPlayer
     var fill = false
 
@@ -459,7 +459,7 @@ private struct VideoPage: View {
     var body: some View {
         ZStack {
             if let player {
-                PlayerLayerView(player: player, fill: item.round)
+                ViewerPlayerLayer(player: player, fill: item.round)
                     .frame(maxWidth: item.round ? 340 : .infinity, maxHeight: item.round ? 340 : .infinity)
                     .clipShape(item.round ? AnyShape(Circle()) : AnyShape(Rectangle()))
                 if !playing {
