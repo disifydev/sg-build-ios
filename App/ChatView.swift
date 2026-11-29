@@ -72,7 +72,7 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var sending: [String] = []
     @State private var sheet: ChatSheet?
-    @State private var photoItem: PhotosPickerItem?
+    @State private var photoItems: [PhotosPickerItem] = []
     @State private var showPhotos = false
     @State private var showFiles = false
     @State private var uploading = false
@@ -88,6 +88,8 @@ struct ChatView: View {
     @State private var pressing = false
     @State private var pressSendMode = false
     @State private var holdTask: Task<Void, Never>?
+    /// когда нажали микрофон: короче 0,25 с — это тап (переключить голосовое/кружок), а не запись
+    @State private var pressAt: Date?
     @State private var dragX: CGFloat = 0
     @State private var dragY: CGFloat = 0
     @State private var highlight: String?
@@ -224,10 +226,11 @@ struct ChatView: View {
         } message: {
             Text("Сообщение пропадёт и у клиента, и здесь. Вернуть будет нельзя.")
         }
-        .photosPicker(isPresented: $showPhotos, selection: $photoItem, matching: .any(of: [.images, .videos]))
-        .onChange(of: photoItem) { _, item in
-            guard let item else { return }
-            Task { await sendPhoto(item) }
+        .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 10, selectionBehavior: .ordered,
+                      matching: .any(of: [.images, .videos]))
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            Task { await sendPhotos(items) }
         }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item]) { result in
             if case .success(let url) = result { Task { await sendFile(url) } }
@@ -978,18 +981,18 @@ struct ChatView: View {
         withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) { dragX = 0; dragY = 0 }
     }
 
+    /// Запись начинается сразу при касании (как в Telegram); если отпустили быстро — это был тап, запись выбрасывается.
     private func beginHold(canNote: Bool) {
         holdTask?.cancel()
-        holdTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 260_000_000)
-            guard !Task.isCancelled, pressing else { return }
-            holdTask = nil
-            haptic(.medium)
-            if videoMode && canNote {
-                startNote()
-                return
-            }
-            inputFocused = false
+        holdTask = nil
+        pressAt = Date()
+        haptic(.medium)
+        if videoMode && canNote {
+            startNote()
+            return
+        }
+        inputFocused = false
+        Task { @MainActor in
             let ok = await recorder.start()
             if !ok {
                 store.show("Нет доступа к микрофону — разреши в настройках iPhone", ok: false)
@@ -1001,10 +1004,11 @@ struct ChatView: View {
     }
 
     private func endHold(canNote: Bool) {
-        if let t = holdTask {
+        let quick: Bool = pressAt.map { Date().timeIntervalSince($0) < 0.25 } ?? false
+        pressAt = nil
+        if quick {
             // короткое нажатие: в Telegram переключает голосовое/кружок, в других сетях — подсказка
-            t.cancel()
-            holdTask = nil
+            if notePhase == .recording { cancelNote() } else { recorder.cancel() }
             if canNote {
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { videoMode.toggle() }
                 haptic()
@@ -1206,14 +1210,19 @@ struct ChatView: View {
         if store.fixture { return }
         var ok = false
         do {
-            let data = try Data(contentsOf: p.url)
-            let att = try await API.upload(data: data, name: p.name, mime: p.mime)
-            ok = await store.send(convId, text: p.text, attachments: [att], round: p.kind == .note, replyTo: p.replyTo, translate: !p.text.isEmpty && canTranslate)
+            var atts: [Attachment] = []
+            if p.album.isEmpty {
+                atts.append(try await API.upload(data: try Data(contentsOf: p.url), name: p.name, mime: p.mime))
+            } else {
+                for part in p.album { atts.append(try await API.upload(data: try Data(contentsOf: part.url), name: part.name, mime: part.mime)) }
+            }
+            ok = await store.send(convId, text: p.text, attachments: atts, round: p.kind == .note, replyTo: p.replyTo, translate: !p.text.isEmpty && canTranslate)
         } catch {
             store.show(friendly(error), ok: false)
         }
         if ok {
             try? FileManager.default.removeItem(at: p.url)
+            for part in p.album { try? FileManager.default.removeItem(at: part.url) }
             withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { pendingMedia.removeAll { $0.id == p.id } }
         } else if let i = pendingMedia.firstIndex(where: { $0.id == p.id }) {
             withAnimation { pendingMedia[i].failed = true }
@@ -1222,6 +1231,7 @@ struct ChatView: View {
 
     private func dropPending(_ p: PendingMedia) {
         try? FileManager.default.removeItem(at: p.url)
+        for part in p.album { try? FileManager.default.removeItem(at: part.url) }
         withAnimation { pendingMedia.removeAll { $0.id == p.id } }
     }
 
@@ -1250,27 +1260,34 @@ struct ChatView: View {
         store.hideHint(conv.id, lastMessageId: m.id)
     }
 
-    private func sendPhoto(_ item: PhotosPickerItem) async {
-        defer { photoItem = nil }
-        do {
-            guard let data = try await item.loadTransferable(type: Data.self) else { return }
-            let isVideo = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
-            var payload = data
-            var preview: UIImage?
-            if !isVideo, let img = UIImage(data: data) {
-                if let jpg = img.jpegData(compressionQuality: 0.85) { payload = jpg }
-                preview = img.preparingThumbnail(of: CGSize(width: 600, height: 600 * img.size.height / max(1, img.size.width))) ?? img
+    /// Одно фото — как раньше; несколько (до 10) — одним сообщением-альбомом, подпись из поля ввода.
+    private func sendPhotos(_ items: [PhotosPickerItem]) async {
+        defer { photoItems = [] }
+        var parts: [PendingMedia.AlbumPart] = []
+        for (n, item) in items.prefix(10).enumerated() {
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self) else { continue }
+                let isVideo = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
+                var payload = data
+                var preview: UIImage?
+                if !isVideo, let img = UIImage(data: data) {
+                    if let jpg = img.jpegData(compressionQuality: 0.85) { payload = jpg }
+                    preview = img.preparingThumbnail(of: CGSize(width: 600, height: 600 * img.size.height / max(1, img.size.width))) ?? img
+                }
+                let url = tempFile(isVideo ? "mp4" : "jpg")
+                try payload.write(to: url)
+                if isVideo { preview = await localVideoFrame(url) }
+                parts.append(.init(url: url, name: "photo-\(Int(Date().timeIntervalSince1970))-\(n).\(isVideo ? "mp4" : "jpg")",
+                                   mime: isVideo ? "video/mp4" : "image/jpeg", video: isVideo, preview: preview))
+            } catch {
+                store.show(friendly(error), ok: false)
             }
-            let url = tempFile(isVideo ? "mp4" : "jpg")
-            try payload.write(to: url)
-            if isVideo { preview = await localVideoFrame(url) }
-            let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-            draft = ""
-            enqueue(PendingMedia(kind: isVideo ? .video : .image, url: url, name: "photo-\(Int(Date().timeIntervalSince1970)).\(isVideo ? "mp4" : "jpg")",
-                                 mime: isVideo ? "video/mp4" : "image/jpeg", text: text, preview: preview))
-        } catch {
-            store.show(friendly(error), ok: false)
         }
+        guard let first = parts.first else { return }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft = ""
+        enqueue(PendingMedia(kind: first.video ? .video : .image, url: first.url, name: first.name, mime: first.mime, text: text,
+                             preview: first.preview, album: parts.count > 1 ? parts : []))
     }
 
     private func localVideoFrame(_ url: URL) async -> UIImage? {
@@ -1401,7 +1418,19 @@ struct Bubble: View {
                 if let q = message.replyTo {
                     quote(q, out: out)
                 }
-                ForEach(Array(atts.enumerated()), id: \.offset) { i, a in
+                let visual: [Int] = atts.indices.filter { (atts[$0].kind == "image" || atts[$0].kind == "video") && atts[$0].round != true }
+                if visual.count > 1 {
+                    // альбом: сетка как в Telegram, время на последнем кадре
+                    AlbumGrid(count: visual.count) { k, w, h in
+                        Button { onOpenMedia(visual[k]) } label: {
+                            MediaTile(raw: atts[visual[k]].url, video: atts[visual[k]].kind == "video", width: w, corner: 0, fixedHeight: h)
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: mediaOnly ? 18 : 16, style: .continuous))
+                    .overlay(alignment: .bottomTrailing) { if mediaOnly { TimeOnMedia(date: message.date, out: out) } }
+                }
+                ForEach(Array(atts.enumerated()).filter { visual.count < 2 || !visual.contains($0.offset) }, id: \.offset) { i, a in
                     attachment(a, index: i, out: out, showTime: voiceOnly, timeOnMedia: mediaOnly && i == atts.count - 1, corner: mediaOnly ? 18 : 16)
                 }
                 if !message.body.isEmpty || atts.isEmpty {

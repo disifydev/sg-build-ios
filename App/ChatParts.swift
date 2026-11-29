@@ -57,10 +57,13 @@ struct MediaTile: View {
     var video = false
     var width: CGFloat = 250
     var corner: CGFloat = 18
+    /// ячейка альбома: размер задан снаружи
+    var fixedHeight: CGFloat? = nil
     @State private var image: UIImage?
     @State private var failed = false
 
     private var height: CGFloat {
+        if let fixedHeight { return fixedHeight }
         guard let image, image.size.width > 0 else { return width * 0.75 }
         return min(340, max(130, width * image.size.height / image.size.width))
     }
@@ -108,8 +111,57 @@ struct PendingMedia: Identifiable, Equatable {
     var replyTo: String? = nil
     var failed = false
     var preview: UIImage? = nil
+    /// альбом: несколько фото и видео одним сообщением (как в Telegram, до 10)
+    var album: [AlbumPart] = []
+
+    struct AlbumPart {
+        let url: URL
+        let name: String
+        let mime: String
+        let video: Bool
+        let preview: UIImage?
+    }
 
     static func == (a: PendingMedia, b: PendingMedia) -> Bool { a.id == b.id && a.failed == b.failed }
+}
+
+/// Раскладка альбома как в Telegram: ряды по 1–3 ячейки во всю ширину пузыря.
+struct AlbumGrid<Cell: View>: View {
+    let count: Int
+    var width: CGFloat = 250
+    var spacing: CGFloat = 2
+    @ViewBuilder let cell: (_ index: Int, _ w: CGFloat, _ h: CGFloat) -> Cell
+
+    static func rows(_ n: Int) -> [Int] {
+        switch n {
+        case ...2: return [max(1, n)]
+        case 3: return [1, 2]
+        case 4: return [2, 2]
+        case 5: return [2, 3]
+        case 6: return [3, 3]
+        case 7: return [2, 2, 3]
+        case 8: return [2, 3, 3]
+        case 9: return [3, 3, 3]
+        default: return [2, 2, 3, 3]
+        }
+    }
+
+    var body: some View {
+        let rows = Self.rows(count)
+        VStack(spacing: spacing) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { r, size in
+                let start = rows.prefix(r).reduce(0, +)
+                let w = (width - spacing * CGFloat(size - 1)) / CGFloat(size)
+                let h: CGFloat = size == 1 ? width * 0.66 : (size == 2 ? w : w * 1.1)
+                HStack(spacing: spacing) {
+                    ForEach(0..<size, id: \.self) { k in
+                        if start + k < count { cell(start + k, w, h) }
+                    }
+                }
+            }
+        }
+        .frame(width: width)
+    }
 }
 
 struct PendingMediaBubble: View {
@@ -172,6 +224,20 @@ struct PendingMediaBubble: View {
             }
             .frame(width: 180, height: 180)
             .accessibilityLabel(item.failed ? "Кружок не отправился" : "Кружок отправляется")
+        case .image where !item.album.isEmpty, .video where !item.album.isEmpty:
+            AlbumGrid(count: item.album.count) { i, w, h in
+                ZStack {
+                    Rectangle().fill(Pal.fill)
+                    if let p = item.album[i].preview { Image(uiImage: p).resizable().scaledToFill().frame(width: w, height: h) }
+                    Color.black.opacity(0.25)
+                }
+                .frame(width: w, height: h).clipped()
+            }
+            .overlay {
+                if item.failed { Image(systemName: "exclamationmark.circle").font(.system(size: 30)).foregroundStyle(.white) }
+                else { ProgressView().controlSize(.large).tint(.white) }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         case .image, .video:
             let w: CGFloat = 250
             let h: CGFloat = {
@@ -299,6 +365,65 @@ struct InvoiceCard: View {
             Text(t).font(Typo.body(12, .semibold)).foregroundStyle(c)
                 .padding(.horizontal, 8).frame(height: 22)
                 .background(Capsule().fill(c.opacity(0.14)))
+        }
+    }
+}
+
+/// Длинный текст (расшифровка) свёрнут до нескольких строк, ниже «Показать полностью».
+struct CollapsibleText: View {
+    let text: String
+    var color: Color
+    var lines = 6
+    @State private var open = false
+
+    private var long: Bool { text.count > 260 || text.filter { $0 == "\n" }.count >= lines }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(text)
+                .font(Typo.body(15))
+                .foregroundStyle(color)
+                .lineSpacing(2)
+                .lineLimit(long && !open ? lines : nil)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            if long {
+                Button {
+                    haptic()
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { open.toggle() }
+                } label: {
+                    Text(open ? "Свернуть" : "Показать полностью").font(Typo.body(14, .semibold)).foregroundStyle(Pal.acc)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+/// Квадратная миниатюра галереи: фото или первый кадр видео, заполняет ячейку.
+struct SquareThumb: View {
+    let raw: String
+    var video = false
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(Pal.fill)
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Image(systemName: video ? "video" : "photo").font(.system(size: 20)).foregroundStyle(Pal.fg3)
+            }
+            if video {
+                Image(systemName: "play.fill").font(.system(size: 16)).foregroundStyle(.white)
+                    .frame(width: 36, height: 36).background(Circle().fill(Color.black.opacity(0.4)))
+            }
+        }
+        .task(id: raw) {
+            if image == nil { image = video ? ThumbCache.shared.cached(raw) : ImageLoader.shared.cached(raw) }
+            guard image == nil else { return }
+            let img = video ? await ThumbCache.shared.load(raw) : await ImageLoader.shared.load(raw)
+            withAnimation(.easeOut(duration: 0.2)) { image = img }
         }
     }
 }

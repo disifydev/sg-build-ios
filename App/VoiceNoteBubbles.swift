@@ -283,13 +283,8 @@ struct AudioBubble: View {
                 }
             }
             if tr.expanded, let t = transcript {
-                Text(TranscriptModel.text(t))
-                    .font(Typo.body(15))
-                    .foregroundStyle(fg.opacity(t.text.isEmpty ? 0.6 : 0.95))
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                CollapsibleText(text: TranscriptModel.text(t), color: fg.opacity(t.text.isEmpty ? 0.6 : 0.95))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
                     .padding(.horizontal, 4)
                     .padding(.bottom, showTime ? 0 : 2)
                     .transition(.opacity.combined(with: .move(edge: .top)))
@@ -697,12 +692,7 @@ struct RoundNoteBubble: View {
     private func transcriptBubble(_ t: Transcript) -> some View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: out ? 18 : 6, bottomTrailingRadius: out ? 6 : 18, topTrailingRadius: 18, style: .continuous)
         let fg: Color = out ? Pal.onBubOut : Pal.fg
-        return Text(TranscriptModel.text(t))
-            .font(Typo.body(15))
-            .foregroundStyle(fg.opacity(t.text.isEmpty ? 0.6 : 1))
-            .lineSpacing(2)
-            .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
+        return CollapsibleText(text: TranscriptModel.text(t), color: fg.opacity(t.text.isEmpty ? 0.6 : 1))
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background {
                 if out {

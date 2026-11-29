@@ -166,12 +166,11 @@ struct ChannelsView: View {
                         if store.state.channels.isEmpty {
                             GroupRow(first: true) { Text("Пока ничего не подключено").foregroundStyle(Pal.fg2); Spacer() }
                         }
-                        ForEach(Array(store.state.channels.enumerated()), id: \.element.id) { i, ch in
+                        ForEach(Array(store.state.channels.enumerated()), id: \.offset) { i, ch in
                             let n = NetInfo.of(ch.type)
                             let ok = ch.status == "connected"
                             GroupRow(first: i == 0, sep: 60) {
-                                Image(systemName: n.symbol).font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
-                                    .frame(width: 30, height: 30).background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(n.color))
+                                NetLogo(net: ch.type, size: 30)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(n.name).foregroundStyle(Pal.fg)
                                     Text(ch.name).font(Typo.body(13)).foregroundStyle(Pal.fg2).lineLimit(1)
@@ -519,7 +518,7 @@ struct PrivacyView: View {
                                   isOn: Binding(get: { store.aiConsent == true }, set: { store.setAIConsent($0) }))
                     }
                     .card()
-                    Foot("Для перевода и расшифровки текст сообщений и звук голосовых передаются сторонним ИИ-сервисам: Google (Gemini), DeepL, Groq, Cerebras, Mistral, OpenRouter, Anthropic. Выключить можно в любой момент.")
+                    Foot("Для перевода и расшифровки текст сообщений и звук голосовых передаются сторонним ИИ-сервисам: Google (Gemini), DeepL, Groq, Cerebras, Mistral, OpenRouter, OpenAI (Codex), Anthropic. Выключить можно в любой момент.")
 
                     Cap("Аккаунт")
                     Button { showDelete = true } label: {

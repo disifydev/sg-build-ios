@@ -186,7 +186,7 @@ struct ScheduleView: View {
                 .frame(width: 54, alignment: .leading)
                 Capsule().fill(Color(css: s?.color ?? "#5E9C98")).frame(width: 3, height: 38)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(store.name(store.contact(l.contactId))).font(Typo.body(17)).foregroundStyle(Pal.fg).lineLimit(1)
+                    Text(store.lessonName(l)).font(Typo.body(17)).foregroundStyle(Pal.fg).lineLimit(1)
                     Text(s?.name ?? "Занятие").font(Typo.body(13)).foregroundStyle(Pal.fg2).lineLimit(1)
                 }
                 Spacer(minLength: 4)
@@ -227,30 +227,30 @@ struct LessonSheet: View {
 
     var body: some View {
         let s = store.subject(of: lesson)
-        SheetBox(title: s?.name ?? "Занятие", subtitle: store.name(store.contact(lesson.contactId)) + " · " + Fmt.whenFull(lesson.start) + " · \(lesson.minutes) мин") {
+        SheetBox(title: store.lessonName(lesson), subtitle: (s.map { $0.name + " · " } ?? "") + Fmt.whenFull(lesson.start) + " · \(lesson.minutes) мин") {
             if let cid = lesson.conversationId {
                 SheetOption(icon: "bubble.left", title: "Написать клиенту", action: {
                     dismiss()
                     store.open(.chat(cid))
                 })
             }
-            SheetOption(icon: "pencil", title: "Изменить время и предмет", action: { edit = true })
+            SheetOption(icon: "pencil", title: "Изменить встречу", action: { edit = true })
             SheetOption(icon: "arrow.right.circle", title: "Перенести на завтра", subtitle: Fmt.whenFull(lesson.start.addingTimeInterval(86400)), action: {
                 dismiss()
                 Task { _ = await store.moveLesson(lesson, start: lesson.start.addingTimeInterval(86400), minutes: lesson.minutes, subject: s?.name ?? "") }
             })
-            SheetOption(icon: "xmark.circle", iconColor: Pal.apricot, title: "Отменить занятие", subtitle: "останется в истории отменённым", action: { ask = "cancel" })
+            SheetOption(icon: "xmark.circle", iconColor: Pal.apricot, title: "Отменить встречу", subtitle: "останется в истории отменённым", action: { ask = "cancel" })
             SheetOption(icon: "trash", iconColor: Pal.danger, title: "Удалить", color: Pal.danger, action: { ask = "delete" })
         }
         .sheet(isPresented: $edit) { LessonEditSheet(lesson: lesson, day: lesson.start) }
-        .confirmationDialog(ask == "cancel" ? "Отменить занятие?" : "Удалить занятие?", isPresented: Binding(get: { ask != nil }, set: { if !$0 { ask = nil } }), titleVisibility: .visible) {
+        .confirmationDialog(ask == "cancel" ? "Отменить встречу?" : "Удалить встречу?", isPresented: Binding(get: { ask != nil }, set: { if !$0 { ask = nil } }), titleVisibility: .visible) {
             let cancel = ask == "cancel"
             Button(lesson.seriesId != nil ? "Только это" : (cancel ? "Отменить" : "Удалить"), role: .destructive) { run(cancel: cancel, following: false) }
             if lesson.seriesId != nil {
                 Button("Это и следующие", role: .destructive) { run(cancel: cancel, following: true) }
             }
             Button("Назад", role: .cancel) {}
-        } message: { Text("Ученик не получит уведомление.") }
+        } message: { Text(lesson.contactId == nil && (lesson.memberIds ?? []).isEmpty ? "" : "Клиент не получит уведомление.") }
     }
 
     private func run(cancel: Bool, following: Bool) {
@@ -259,37 +259,52 @@ struct LessonSheet: View {
     }
 }
 
-/// Новое занятие или правка: ученик, день, время, длительность, предмет, повтор по дням недели.
+/// Новая встреча или правка: название, клиенты из чатов (можно без клиента), день, время, любая длительность,
+/// тип встречи, повтор (раз в N недель, дни недели, без конца / до даты / N раз).
 struct LessonEditSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     let lesson: Lesson?
     let day: Date
+    @State private var title = ""
     @State private var query = ""
-    @State private var picked: String?
+    @State private var picked: [String] = []          // id клиентов
     @State private var date = Date()
     @State private var time = Date()
     @State private var minutes = 60
     @State private var subject = ""
-    @State private var weeks = 1
+    @State private var repeats = false
+    @State private var every = 1
     @State private var weekdays: Set<Int> = []
+    @State private var end = "never"                   // never / until / count
+    @State private var until = Date().addingTimeInterval(86400 * 60)
+    @State private var count = 10
     @State private var busy = false
+    @State private var newType = false
+    @State private var typeName = ""
+    @State private var clash: String?
+
+    private static let presets = [30, 45, 60, 90, 120]
 
     var body: some View {
-        SheetBox(title: lesson == nil ? "Новое занятие" : "Изменить занятие") {
-            label("Ученик")
-            if lesson == nil {
-                field("Имя ученика", text: $query)
-                let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-                if picked == nil && !q.isEmpty {
-                    let list = store.state.contacts.filter { c in store.name(c).lowercased().contains(q) && store.mainConversation(of: c.id) != nil }.prefix(5)
-                    ForEach(Array(list)) { c in
-                        SheetOption(icon: "person.crop.circle", title: store.name(c), action: { picked = c.id; query = store.name(c) })
+        SheetBox(title: lesson == nil ? "Новая встреча" : "Изменить встречу") {
+            label("Название")
+            field("Например: пробный урок, разбор, созвон", text: $title)
+
+            label(picked.count > 1 ? "Клиенты · группа" : "Клиент")
+            if !picked.isEmpty {
+                FlowLayout(spacing: 8) {
+                    ForEach(picked, id: \.self) { id in
+                        Chip(text: store.name(store.contact(id)) + "  ✕", on: true, height: 32, fontSize: 13) {
+                            picked.removeAll { $0 == id }
+                        }
                     }
                 }
-            } else {
-                Text(store.name(store.contact(lesson?.contactId))).font(Typo.body(16, .medium)).foregroundStyle(Pal.fg).padding(.horizontal, 12)
+                .padding(.horizontal, 4)
             }
+            field(picked.isEmpty ? "Найти в чатах — или оставьте пустым" : "Добавить ещё клиента", text: $query)
+            clientList
+
             label("Когда")
             HStack {
                 DatePicker("", selection: $date, displayedComponents: .date).labelsHidden()
@@ -299,50 +314,34 @@ struct LessonEditSheet: View {
             .environment(\.locale, Locale(identifier: "ru_RU"))
             .tint(Pal.acc)
             .padding(.horizontal, 8)
+
             label("Длительность")
             FlowLayout(spacing: 8) {
-                ForEach([30, 45, 60, 90, 120], id: \.self) { m in
-                    Chip(text: "\(m) мин", on: minutes == m, height: 32, fontSize: 13) { minutes = m }
+                ForEach(Self.presets, id: \.self) { m in
+                    Chip(text: Self.dur(m), on: minutes == m, height: 32, fontSize: 13) { minutes = m }
                 }
             }
             .padding(.horizontal, 4)
-            label("Предмет")
+            Stepper(value: $minutes, in: 5...720, step: 5) {
+                Text(Self.presets.contains(minutes) ? "Своя длительность" : "Своя: " + Self.dur(minutes))
+                    .font(Typo.body(15)).foregroundStyle(Pal.fg)
+            }
+            .padding(.horizontal, 8).padding(.top, 6)
+
+            label("Тип встречи")
             FlowLayout(spacing: 8) {
                 ForEach(store.subjects, id: \.self) { s in
-                    Chip(text: s.name, dot: Color(css: s.color), on: subject == s.name, height: 32, fontSize: 13) { subject = s.name }
+                    Chip(text: s.name, dot: Color(css: s.color), on: subject == s.name, height: 32, fontSize: 13) {
+                        subject = subject == s.name ? "" : s.name
+                    }
                 }
+                Chip(text: "+ Тип встречи", height: 32, fontSize: 13) { typeName = ""; newType = true }
             }
             .padding(.horizontal, 4)
-            if lesson == nil {
-                label("Повторять")
-                FlowLayout(spacing: 8) {
-                    ForEach([1, 4, 8, 16], id: \.self) { w in
-                        Chip(text: w == 1 ? "Не повторять" : ruCount(w, "неделя", "недели", "недель"), on: weeks == w, height: 32, fontSize: 13) { weeks = w }
-                    }
-                }
-                .padding(.horizontal, 4)
-                if weeks > 1 {
-                    HStack(spacing: 6) {
-                        ForEach([1, 2, 3, 4, 5, 6, 0], id: \.self) { d in
-                            let on = weekdays.contains(d)
-                            Button {
-                                haptic()
-                                if on { weekdays.remove(d) } else { weekdays.insert(d) }
-                            } label: {
-                                Text(Fmt.weekdays[d]).font(Typo.body(13, .semibold))
-                                    .foregroundStyle(on ? Pal.onAcc : Pal.fg)
-                                    .frame(width: 38, height: 38)
-                                    .background(Circle().fill(on ? Pal.acc : Pal.fill))
-                            }
-                            .buttonStyle(PressStyle())
-                        }
-                    }
-                    .padding(.horizontal, 4).padding(.top, 6)
-                    Text(weekdays.isEmpty ? "Без выбора — в тот же день недели" : "По выбранным дням")
-                        .font(Typo.body(12)).foregroundStyle(Pal.fg3).padding(.horizontal, 8)
-                }
-            }
-            Button { save() } label: {
+
+            if lesson == nil { repeatBlock }
+
+            Button { save(force: false) } label: {
                 ZStack {
                     if busy { ProgressView().tint(Pal.onAcc) } else { Text("Сохранить").font(Typo.body(16, .semibold)) }
                 }
@@ -352,16 +351,84 @@ struct LessonEditSheet: View {
             .disabled(busy)
             .padding(.top, 14)
         }
-        .onAppear {
-            subject = store.subjects.first?.name ?? ""
-            date = day
-            time = Calendar.current.date(bySettingHour: 18, minute: 0, second: 0, of: day) ?? day
-            if let l = lesson {
-                picked = l.contactId
-                date = l.start
-                time = l.start
-                minutes = l.minutes
-                subject = store.subject(of: l)?.name ?? subject
+        .alert("Новый тип встречи", isPresented: $newType) {
+            TextField("Например: консультация", text: $typeName)
+            Button("Отмена", role: .cancel) {}
+            Button("Добавить") { addType() }
+        }
+        .alert("Время пересекается", isPresented: Binding(get: { clash != nil }, set: { if !$0 { clash = nil } })) {
+            Button("Отмена", role: .cancel) {}
+            Button("Сохранить всё равно") { save(force: true) }
+        } message: { Text(clash ?? "") }
+        .onAppear(perform: fill)
+    }
+
+    // MARK: части
+
+    @ViewBuilder private var clientList: some View {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        if !q.isEmpty {
+            let list = Array(store.state.contacts.filter { c in
+                !picked.contains(c.id) && store.name(c).lowercased().contains(q) && store.mainConversation(of: c.id) != nil
+            }.prefix(6))
+            ForEach(list) { c in
+                SheetOption(icon: "person.crop.circle", title: store.name(c), action: {
+                    haptic(); picked.append(c.id); query = ""
+                })
+            }
+            if list.isEmpty {
+                Text("В чатах не нашлось").font(Typo.body(13)).foregroundStyle(Pal.fg3).padding(.horizontal, 8).padding(.top, 4)
+            }
+        }
+    }
+
+    @ViewBuilder private var repeatBlock: some View {
+        label("Повтор")
+        Toggle(isOn: $repeats.animation(.snappy)) { Text("Повторять").font(Typo.body(15)).foregroundStyle(Pal.fg) }
+            .tint(Pal.acc).padding(.horizontal, 8)
+        if repeats {
+            Stepper(value: $every, in: 1...8) {
+                Text(every == 1 ? "Каждую неделю" : "Раз в " + ruCount(every, "неделю", "недели", "недель"))
+                    .font(Typo.body(15)).foregroundStyle(Pal.fg)
+            }
+            .padding(.horizontal, 8).padding(.top, 4)
+            HStack(spacing: 6) {
+                ForEach([1, 2, 3, 4, 5, 6, 0], id: \.self) { d in
+                    let on = weekdays.contains(d)
+                    Button {
+                        haptic()
+                        if on { weekdays.remove(d) } else { weekdays.insert(d) }
+                    } label: {
+                        Text(Fmt.weekdays[d]).font(Typo.body(13, .semibold))
+                            .foregroundStyle(on ? Pal.onAcc : Pal.fg)
+                            .frame(width: 38, height: 38)
+                            .background(Circle().fill(on ? Pal.acc : Pal.fill))
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+            .padding(.horizontal, 4).padding(.top, 6)
+            Text(weekdays.isEmpty ? "Без выбора — в тот же день недели" : "По выбранным дням")
+                .font(Typo.body(12)).foregroundStyle(Pal.fg3).padding(.horizontal, 8)
+            label("Окончание")
+            Picker("", selection: $end) {
+                Text("Никогда").tag("never")
+                Text("До даты").tag("until")
+                Text("N раз").tag("count")
+            }
+            .pickerStyle(.segmented).padding(.horizontal, 4)
+            switch end {
+            case "until":
+                DatePicker("Последний день", selection: $until, in: date..., displayedComponents: .date)
+                    .environment(\.locale, Locale(identifier: "ru_RU"))
+                    .font(Typo.body(15)).tint(Pal.acc).padding(.horizontal, 8).padding(.top, 6)
+            case "count":
+                Stepper(value: $count, in: 2...370) {
+                    Text("Всего " + ruCount(count, "встреча", "встречи", "встреч")).font(Typo.body(15)).foregroundStyle(Pal.fg)
+                }
+                .padding(.horizontal, 8).padding(.top, 6)
+            default:
+                Text("Встречи будут созданы на год вперёд").font(Typo.body(12)).foregroundStyle(Pal.fg3).padding(.horizontal, 8).padding(.top, 4)
             }
         }
     }
@@ -376,25 +443,82 @@ struct LessonEditSheet: View {
             .padding(.horizontal, 14).frame(height: 46)
             .glass(.light, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
             .padding(.horizontal, 4)
-            .onChange(of: text.wrappedValue) { _, v in if let p = picked, store.name(store.contact(p)) != v { picked = nil } }
     }
 
-    private func save() {
+    static func dur(_ m: Int) -> String {
+        if m < 60 { return "\(m) мин" }
+        return m % 60 == 0 ? "\(m / 60) ч" : "\(m / 60) ч \(m % 60) мин"
+    }
+
+    // MARK: действия
+
+    private func fill() {
+        date = day
+        time = Calendar.current.date(bySettingHour: 18, minute: 0, second: 0, of: day) ?? day
+        guard let l = lesson else { return }
+        title = l.title ?? ""
+        if let m = l.memberIds, !m.isEmpty { picked = m } else if let c = l.contactId { picked = [c] }
+        date = l.start
+        time = l.start
+        minutes = l.minutes
+        subject = store.subject(of: l)?.name ?? ""
+    }
+
+    private func addType() {
+        let n = typeName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty else { return }
+        if !store.subjects.contains(where: { $0.name.lowercased() == n.lowercased() }) {
+            let colors = ["#86C7A6", "#9CC3D3", "#E2C06A", "#E9A37E", "#B9A6E0", "#E59AB0"]
+            store.subjects.append(SubjectItem(name: n, color: colors[store.subjects.count % colors.count]))
+            store.saveSubjects()
+        }
+        subject = store.subjects.first { $0.name.lowercased() == n.lowercased() }?.name ?? n
+    }
+
+    private func save(force: Bool) {
         let cal = Calendar.current
         let hm = cal.dateComponents([.hour, .minute], from: time)
         guard let start = cal.date(bySettingHour: hm.hour ?? 18, minute: hm.minute ?? 0, second: 0, of: date) else { return }
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if picked.isEmpty && name.isEmpty && subject.isEmpty {
+            store.show("Выберите клиента или впишите название", ok: false)
+            return
+        }
+        var rep: [String: Any]? = nil
+        if lesson == nil && repeats {
+            var r: [String: Any] = ["every": every]
+            if !weekdays.isEmpty { r["weekdays"] = Array(weekdays).sorted() }
+            if end == "until" { r["until"] = dayStamp(until) }
+            if end == "count" { r["count"] = count }
+            rep = r
+        }
+        // без клиента и без названия встреча называется по типу
+        let finalTitle = !name.isEmpty ? name : (picked.isEmpty ? subject : "")
+        let draft = LessonDraft(title: finalTitle, contactIds: picked, start: start, minutes: minutes,
+                                subject: subject, rule: rep, force: force)
         busy = true
         Task {
             defer { busy = false }
-            if let l = lesson {
-                if await store.moveLesson(l, start: start, minutes: minutes, subject: subject) { dismiss() }
-                return
+            switch await store.saveLesson(lesson, draft) {
+            case .ok: dismiss()
+            case .conflict(let text): clash = text
+            case .failed: break
             }
-            guard let c = picked, let conv = store.mainConversation(of: c) else { store.show("Выбери ученика из списка", ok: false); return }
-            if await store.addLesson(convId: conv.id, start: start, minutes: minutes, weeks: weeks, weekdays: Array(weekdays).sorted(), subject: subject) { dismiss() }
         }
     }
 }
+
+struct LessonDraft {
+    var title: String
+    var contactIds: [String]
+    var start: Date
+    var minutes: Int
+    var subject: String
+    var rule: [String: Any]?
+    var force: Bool
+}
+
+enum LessonSaveResult { case ok, conflict(String), failed }
 
 // MARK: - классы, группы, предметы
 
@@ -415,11 +539,11 @@ struct ListsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Классы и группы").font(Typo.display(30)).tracking(-0.9).foregroundStyle(Pal.fg).padding(.horizontal, 4).padding(.top, 14)
-                    Text("Классы и группы — для фильтра учеников в чатах и списке клиентов. Назначаются в карточке клиента. Предметы — для расписания.")
+                    Text("Классы и группы — для фильтра учеников в чатах и списке клиентов. Назначаются в карточке клиента. Типы встреч — для расписания.")
                         .font(Typo.body(15)).foregroundStyle(Pal.fg2).lineSpacing(3).padding(.horizontal, 4).padding(.top, 8)
                     section("Классы", kind: "class", items: store.classes, add: "Новый класс")
                     section("Группы", kind: "group", items: store.groups, add: nil)
-                    Cap("Предметы")
+                    Cap("Типы встреч")
                     VStack(spacing: 0) {
                         ForEach(Array(store.subjects.enumerated()), id: \.offset) { i, s in
                             Button { edit = EditItem(kind: "subject", old: s.name) } label: {
@@ -436,7 +560,7 @@ struct ListsView: View {
                         Button { edit = EditItem(kind: "subject", old: nil) } label: {
                             GroupRow(first: store.subjects.isEmpty) {
                                 Image(systemName: "plus").font(.system(size: 17, weight: .semibold))
-                                Text("Новый предмет").font(Typo.body(16, .semibold))
+                                Text("Новый тип встречи").font(Typo.body(16, .semibold))
                                 Spacer()
                             }
                             .foregroundStyle(Pal.acc).contentShape(Rectangle())
@@ -444,7 +568,7 @@ struct ListsView: View {
                         .buttonStyle(RowPressStyle())
                     }
                     .glassRect(24)
-                    Text("Предметы хранятся на этом телефоне.").font(Typo.body(13)).foregroundStyle(Pal.fg3).padding(.horizontal, 16).padding(.top, 8)
+                    Text("Типы встреч хранятся на этом телефоне.").font(Typo.body(13)).foregroundStyle(Pal.fg3).padding(.horizontal, 16).padding(.top, 8)
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 40)
@@ -502,7 +626,7 @@ struct ListItemSheet: View {
     @State private var delAsk = false
 
     var body: some View {
-        let title: String = item.kind == "class" ? (item.old == nil ? "Новый класс" : "Класс") : (item.kind == "group" ? "Группа" : (item.old == nil ? "Новый предмет" : "Предмет"))
+        let title: String = item.kind == "class" ? (item.old == nil ? "Новый класс" : "Класс") : (item.kind == "group" ? "Группа" : (item.old == nil ? "Новый тип встречи" : "Тип встречи"))
         SheetBox(title: title) {
             TextField("", text: $name, prompt: Text(item.kind == "class" ? "Например, 8 или 8 класс" : "Название").foregroundColor(Pal.fg3))
                 .font(Typo.body(16)).foregroundStyle(Pal.fg)
@@ -539,7 +663,7 @@ struct ListItemSheet: View {
             Button("Удалить", role: .destructive) { remove() }
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text(item.kind == "subject" ? "Занятия по этому предмету останутся в расписании." : "У учеников эта метка снимется.")
+            Text(item.kind == "subject" ? "Встречи этого типа останутся в расписании." : "У учеников эта метка снимется.")
         }
     }
 
@@ -562,7 +686,7 @@ struct ListItemSheet: View {
                 store.subjects.append(SubjectItem(name: n, color: color))
             }
             store.saveSubjects()
-            store.show(item.old == nil ? "Предмет добавлен" : "Сохранено")
+            store.show(item.old == nil ? "Тип встречи добавлен" : "Сохранено")
         default:
             if let old = item.old { Task { await store.renameCollection(item.kind, from: old, to: n) } } else { store.addClass(n) }
         }

@@ -264,18 +264,19 @@ struct LabelSheet: View {
 
     var body: some View {
         SheetBox(title: "Новая метка") {
-            HStack(spacing: 8) {
+            VStack(spacing: 10) {
                 TextField("", text: $name, prompt: Text("Например: опт").foregroundColor(Pal.fg3))
                     .font(Typo.body(16)).foregroundStyle(Pal.fg)
                     .focused($focused)
                     .submitLabel(.done)
                     .onSubmit(add)
-                    .padding(.horizontal, 14).frame(height: 46)
+                    .padding(.horizontal, 14).frame(maxWidth: .infinity).frame(height: 46)
                     .glass(.light, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                 Button(action: add) {
-                    Text("Добавить").font(Typo.body(15, .semibold)).padding(.horizontal, 16).frame(height: 46).primaryFill(15)
+                    Text("Добавить метку").font(Typo.body(16, .semibold)).frame(maxWidth: .infinity).frame(height: 50).primaryFill(16)
                 }
                 .buttonStyle(PressStyle())
+                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding(4)
         }

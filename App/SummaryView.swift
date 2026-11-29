@@ -231,7 +231,7 @@ struct SummaryView: View {
                         }
                         .frame(width: 60, alignment: .leading)
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(store.name(store.contact(l.contactId))).lineLimit(1)
+                            Text(store.lessonName(l)).lineLimit(1)
                             Text(store.subject(of: l)?.name ?? "Встреча").font(Typo.body(13)).foregroundStyle(Pal.fg2).lineLimit(1)
                         }
                         Spacer(minLength: 4)

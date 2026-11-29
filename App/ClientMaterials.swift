@@ -108,17 +108,11 @@ struct ClientMaterials: View {
             LazyVGrid(columns: cols, spacing: 4) {
                 ForEach(list.prefix(60)) { e in
                     Button { open(list, e) } label: {
-                        ZStack {
-                            if e.att.kind == "image" {
-                                RemoteImage(raw: e.att.url)
-                            } else {
-                                LinearGradient(colors: [Pal.sky.opacity(0.4), Pal.lav.opacity(0.4)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                                Image(systemName: "play.fill").font(.system(size: 20)).foregroundStyle(Pal.fg)
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .aspectRatio(1, contentMode: .fit)
-                        .clipped()
+                        // квадрат задаёт пустой слой, кадр заполняет его и обрезается (как в галерее Telegram)
+                        Color.clear
+                            .aspectRatio(1, contentMode: .fit)
+                            .overlay { SquareThumb(raw: e.att.url, video: e.att.kind == "video") }
+                            .clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .contentShape(Rectangle())
                     }

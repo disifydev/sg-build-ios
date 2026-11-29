@@ -436,6 +436,15 @@ struct ClientView: View {
                             }
                             .buttonStyle(RowPressStyle())
                         }
+                        Button { blockAsk = true } label: {
+                            GroupRow {
+                                Image(systemName: "hand.raised").foregroundStyle(Pal.danger)
+                                Text("Заблокировать").font(Typo.body(16, .semibold)).foregroundStyle(Pal.danger)
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(RowPressStyle())
                         if let e = c.email, !e.isEmpty {
                             GroupRow {
                                 Image(systemName: "envelope").foregroundStyle(Pal.fg.opacity(0.7))
@@ -449,19 +458,6 @@ struct ClientView: View {
 
                     ClientMaterials(contactId: c.id).padding(.top, 22)
 
-                    VStack(spacing: 0) {
-                        Button { blockAsk = true } label: {
-                            GroupRow(first: true) {
-                                Image(systemName: "hand.raised").foregroundStyle(Pal.danger)
-                                Text("Заблокировать").font(Typo.body(16, .semibold)).foregroundStyle(Pal.danger)
-                                Spacer()
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(RowPressStyle())
-                    }
-                    .glassRect(24)
-                    .padding(.top, 22)
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 40)

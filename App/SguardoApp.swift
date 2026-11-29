@@ -79,7 +79,7 @@ struct RootView: View {
             Button("Разрешить") { store.answerAI(true) }
             Button("Не разрешать", role: .cancel) { store.answerAI(false) }
         } message: {
-            Text("Для перевода и расшифровки текст сообщений и звук голосовых передаются сторонним ИИ-сервисам: Google (Gemini), DeepL, Groq, Cerebras, Mistral, OpenRouter, Anthropic. Без разрешения перевода и расшифровки не будет.")
+            Text("Для перевода и расшифровки текст сообщений и звук голосовых передаются сторонним ИИ-сервисам: Google (Gemini), DeepL, Groq, Cerebras, Mistral, OpenRouter, OpenAI (Codex), Anthropic. Без разрешения перевода и расшифровки не будет.")
         }
     }
 }
