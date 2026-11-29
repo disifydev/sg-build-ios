@@ -5,10 +5,9 @@ import SwiftUI
 
 // Реквизиты и услуги (PAYMENTS-SPEC.md). Деньги через приложение не идут: это счёт за услуги вне приложения.
 //
-// Сервер (sguardo.ru) пока умеет услуги только как «товары» (addProduct/updateProduct/removeProduct: имя и цена)
-// и платежи (pay / promise / updateDeal / removeDeal). Способов оплаты на сервере ещё нет, поэтому они хранятся
-// на этом телефоне в связке ключей (Keychain); поля услуги «цена от», «занятий в пакете», «способ оплаты»,
-// «описание» отправляются на сервер и дублируются здесь, пока сервер их не возвращает.
+// Реквизиты живут на сервере (/api/payment-methods, общие с сайтом); на телефоне — только копия в связке ключей
+// на случай, если сервер ещё не обновлён (404) или нет сети. Услуги — /api/services и state.products,
+// счёт — POST /api/invoices (текст счёта собирает сервер), «Напомнить» — /api/invoices/:id/remind.
 
 struct PayMethod: Codable, Identifiable, Hashable {
     enum Kind: String, Codable, CaseIterable { case sbp, card, account, link }
@@ -146,6 +145,9 @@ final class PayBook {
     /// услуга счёта, если её нет среди товаров на сервере
     var dealNote: [String: String] = [:]
     var goal: Double = 0
+    /// nil — ещё не спрашивали, true — реквизиты на сервере, false — сервер без /api/payment-methods (старый)
+    var server: Bool?
+    @ObservationIgnored weak var store: Store?
     @ObservationIgnored private var demo = false
 
     private init() {
@@ -161,7 +163,75 @@ final class PayBook {
     var defaultMethod: PayMethod? { methods.first { $0.isDefault } ?? methods.first }
     func method(_ id: String?) -> PayMethod? { id.flatMap { i in methods.first { $0.id == i } } }
 
-    func extra(_ productId: String) -> ServiceExtra { extras[productId] ?? ServiceExtra() }
+    func extra(_ productId: String) -> ServiceExtra {
+        if let p = store?.state.products.first(where: { $0.id == productId }),
+           p.priceFrom != nil || p.sessions != nil || p.methodId != nil || p.description != nil {
+            return ServiceExtra(priceFrom: p.priceFrom ?? false, sessions: p.sessions, methodId: p.methodId, about: p.description ?? "")
+        }
+        return extras[productId] ?? ServiceExtra()
+    }
+
+    // MARK: сервер
+
+    /// Ключи полей на сервере: получатель holder, карта number, счёт account (у приложения who / card / acc).
+    private static let toServer = ["who": "holder", "card": "number", "acc": "account"]
+
+    private static func serverData(_ d: [String: String]) -> [String: String] {
+        var o: [String: String] = [:]
+        for (k, v) in d where !v.isEmpty { o[toServer[k] ?? k] = v }
+        return o
+    }
+
+    private static func fromServer(_ item: [String: Any]) -> PayMethod? {
+        guard let id = item["id"] as? String, let k = item["kind"] as? String, let kind = PayMethod.Kind(rawValue: k) else { return nil }
+        var data: [String: String] = [:]
+        let back = Dictionary(uniqueKeysWithValues: toServer.map { ($1, $0) })
+        for (key, v) in (item["data"] as? [String: Any]) ?? [:] {
+            if let sv = v as? String { data[back[key] ?? key] = sv }
+        }
+        return PayMethod(id: id, kind: kind, name: item["name"] as? String ?? "", data: data, isDefault: item["isDefault"] as? Bool ?? false)
+    }
+
+    private func apply(_ data: Data) {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let items = obj["items"] as? [[String: Any]] else { return }
+        methods = items.compactMap(PayBook.fromServer)
+        persistMethods()
+    }
+
+    /// Загрузить реквизиты с сервера. Если на сервере пусто, а на телефоне есть — перенести их на сервер один раз.
+    func sync(_ store: Store) async {
+        self.store = store
+        guard !demo, !store.fixture else { return }
+        do {
+            let (data, _) = try await API.send("GET", "/api/payment-methods/")
+            server = true
+            let local = methods
+            apply(data)
+            if methods.isEmpty, !local.isEmpty, !UserDefaults.standard.bool(forKey: "pmMigrated") {
+                for m in local {
+                    _ = try? await API.send("POST", "/api/payment-methods/", json: ["kind": m.kind.rawValue, "name": m.name, "data": PayBook.serverData(m.data), "isDefault": m.isDefault])
+                }
+                UserDefaults.standard.set(true, forKey: "pmMigrated")
+                if let (d2, _) = try? await API.send("GET", "/api/payment-methods/") { apply(d2) }
+            }
+        } catch let e as APIError where e.status == 404 {
+            server = false
+        } catch {}
+    }
+
+    /// Запрос к /api/payment-methods; при ошибке — сообщение и список с сервера заново.
+    private func remote(_ method: String, _ path: String, _ json: [String: Any]?) {
+        guard server == true, !demo else { return }
+        Task { @MainActor in
+            do {
+                let (data, _) = try await API.send(method, path, json: json)
+                apply(data)
+            } catch {
+                store?.show(friendly(error), ok: false)
+                if let store { await sync(store) }
+            }
+        }
+    }
 
     /// Услуги в порядке пользователя.
     func sorted(_ products: [Product]) -> [Product] {
@@ -174,6 +244,9 @@ final class PayBook {
     // MARK: изменение
 
     func save(_ m: PayMethod) {
+        let known = methods.contains { $0.id == m.id }
+        let body: [String: Any] = ["kind": m.kind.rawValue, "name": m.name, "data": PayBook.serverData(m.data), "isDefault": m.isDefault || methods.isEmpty]
+        if known { remote("PATCH", "/api/payment-methods/\(m.id)/", body) } else { remote("POST", "/api/payment-methods/", body) }
         var m = m
         if methods.isEmpty { m.isDefault = true }
         if m.isDefault { for i in methods.indices { methods[i].isDefault = false } }
@@ -183,6 +256,7 @@ final class PayBook {
     }
 
     func remove(_ m: PayMethod) {
+        remote("DELETE", "/api/payment-methods/\(m.id)/", nil)
         methods.removeAll { $0.id == m.id }
         if !methods.contains(where: \.isDefault), !methods.isEmpty { methods[0].isDefault = true }
         for (k, v) in extras where v.methodId == m.id { extras[k]?.methodId = nil }
@@ -190,13 +264,19 @@ final class PayBook {
     }
 
     func makeDefault(_ m: PayMethod) {
+        remote("PATCH", "/api/payment-methods/\(m.id)/", ["isDefault": true])
         for i in methods.indices { methods[i].isDefault = methods[i].id == m.id }
         persistMethods()
     }
 
     func setExtra(_ productId: String, _ e: ServiceExtra) { extras[productId] = e; persistExtras() }
 
-    func setOrder(_ ids: [String]) { order = ids; if !demo { UserDefaults.standard.set(ids, forKey: "svcOrder") } }
+    func setOrder(_ ids: [String]) {
+        order = ids
+        guard !demo else { return }
+        UserDefaults.standard.set(ids, forKey: "svcOrder")
+        Task { _ = try? await API.send("POST", "/api/services/order/", json: ["ids": ids]) }
+    }
 
     func setDeal(_ dealId: String, method: String?, note: String?) {
         if let method { dealMethod[dealId] = method }
@@ -211,6 +291,8 @@ final class PayBook {
 
     func reset() {
         methods = []; extras = [:]; order = []; dealMethod = [:]; dealNote = [:]; goal = 0
+        server = nil
+        UserDefaults.standard.removeObject(forKey: "pmMigrated")
         PayBook.keychainDelete()
         for k in ["svcExtras", "svcOrder", "dealMethod", "dealNote", "payGoal"] { UserDefaults.standard.removeObject(forKey: k) }
     }
@@ -280,7 +362,27 @@ extension Store {
     func product(_ id: String?) -> Product? { id.flatMap { i in state.products.first { $0.id == i } } }
 
     /// Название услуги платежа: товар с сервера или запомненная услуга счёта.
-    func serviceName(_ d: Deal) -> String? { product(d.productId)?.name ?? PayBook.shared.dealNote[d.id] }
+    func serviceName(_ d: Deal) -> String? { product(d.productId)?.name ?? d.note ?? PayBook.shared.dealNote[d.id] }
+
+    /// Реквизиты, по которым выставлен счёт.
+    func dealMethod(_ d: Deal) -> PayMethod? { PayBook.shared.method(d.methodId ?? PayBook.shared.dealMethod[d.id]) }
+
+    /// Оплата, созданная этим сообщением со счётом: по messageId, иначе «Ждём оплату» того же клиента, записанная в ту же минуту.
+    func invoiceDeal(for m: Message, conv: Conversation) -> Deal? {
+        if let d = state.deals.first(where: { $0.messageId == m.id }) { return d }
+        guard m.isOut else { return nil }
+        return state.deals.first { $0.contactId == conv.contactId && $0.messageId == nil && abs($0.day.timeIntervalSince(m.date)) < 120 }
+    }
+
+    /// «Напомнить»: те же реквизиты ещё раз в тот же диалог.
+    func remindInvoice(_ d: Deal) async {
+        if fixture { show("Напоминание об оплате отправлено"); return }
+        do {
+            _ = try await API.send("POST", "/api/invoices/\(d.id)/remind/", json: [:])
+            show("Напоминание об оплате отправлено")
+            await loadState(force: true)
+        } catch { show(friendly(error), ok: false) }
+    }
 
     func isOverdue(_ d: Deal) -> Bool { d.status == "promised" && (parseISO(d.dueAt) ?? .distantFuture) < Date() }
 
@@ -299,6 +401,25 @@ extension Store {
     @discardableResult
     func sendInvoice(convId: String, productId: String?, service: String?, amount: Double, method: PayMethod?, comment: String) async -> Bool {
         guard let conv = conversation(convId) else { return false }
+        if !fixture && PayBook.shared.server == true {
+            var body: [String: Any] = ["conversationId": convId, "amount": amount]
+            if let productId { body["productId"] = productId }
+            if let method { body["methodId"] = method.id }
+            let c = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !c.isEmpty { body["comment"] = c }
+            do {
+                _ = try await API.send("POST", "/api/invoices/", json: body)
+                show("Счёт на " + Fmt.money(amount, currency: currency) + " отправлен в " + NetInfo.of(conv.network).name)
+                await loadState(force: true)
+                return true
+            } catch let e as APIError where e.status == 409 {
+                show("Добавьте реквизиты: Оплаты → Реквизиты", ok: false)
+                return false
+            } catch let e as APIError where e.status != 404 {
+                show(friendly(e), ok: false)
+                return false
+            } catch {}
+        }
         let text = invoiceText(service: service, amount: amount, method: method, clientName: name(contact(conv.contactId)), comment: comment)
         guard await send(convId, text: text) else { return false }
         let before = Set(state.deals.map(\.id))
@@ -358,6 +479,7 @@ extension Store {
         }
         var body: [String: Any] = ["type": "updateDeal", "id": d.id, "amount": amount]
         body["productId"] = productId ?? NSNull()
+        if PayBook.shared.server == true { body["methodId"] = method ?? NSNull() }
         await act(body, ok: "Платёж изменён")
     }
 
@@ -393,7 +515,7 @@ extension Store {
     func saveService(id: String?, name: String, price: Double, extra: ServiceExtra) async -> Bool {
         var body: [String: Any] = ["name": name, "price": price, "priceFrom": extra.priceFrom, "description": extra.about]
         body["sessions"] = extra.sessions ?? NSNull()
-        body["methodId"] = NSNull()
+        body["methodId"] = PayBook.shared.server == true ? (extra.methodId ?? NSNull()) : NSNull()
         if fixture {
             let pid = id ?? "p\(Int.random(in: 100...999))"
             if let i = state.products.firstIndex(where: { $0.id == pid }) { state.products[i] = Product(id: pid, name: name, price: price) }

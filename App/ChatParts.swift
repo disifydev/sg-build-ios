@@ -1,0 +1,304 @@
+import SwiftUI
+import UIKit
+
+// Детали переписки по макету v22: время в правом нижнем углу пузыря, фото по размеру кадра,
+// заглушки отправки с «Повторить», карточка счёта в ленте.
+
+/// Текст слева, время в правом нижнем углу. Пузырь шириной по самой длинной строке:
+/// если текст в одну строку и время помещается рядом — время в той же строке.
+struct TrailingTimeLayout: Layout {
+    var gap: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return subviews.first?.sizeThatFits(proposal) ?? .zero }
+        let maxW: CGFloat = proposal.width ?? .infinity
+        let t = subviews[1].sizeThatFits(.unspecified)
+        let free = subviews[0].sizeThatFits(.unspecified)
+        if free.width + gap + t.width <= maxW {
+            return CGSize(width: free.width + gap + t.width, height: max(free.height, t.height))
+        }
+        let c = subviews[0].sizeThatFits(ProposedViewSize(width: maxW, height: nil))
+        return CGSize(width: min(maxW, max(c.width, t.width)), height: c.height + 2 + t.height)
+    }
+
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { subviews.first?.place(at: b.origin, proposal: ProposedViewSize(b.size)); return }
+        let t = subviews[1].sizeThatFits(.unspecified)
+        let free = subviews[0].sizeThatFits(.unspecified)
+        if free.width + gap + t.width <= b.width + 0.5 {
+            subviews[0].place(at: b.origin, proposal: ProposedViewSize(free))
+        } else {
+            let c = subviews[0].sizeThatFits(ProposedViewSize(width: b.width, height: nil))
+            subviews[0].place(at: b.origin, proposal: ProposedViewSize(width: b.width, height: c.height))
+        }
+        subviews[1].place(at: CGPoint(x: b.maxX - t.width, y: b.maxY - t.height), proposal: .unspecified)
+    }
+}
+
+/// Время на фото/видео: белым по тёмной капсуле в углу кадра.
+struct TimeOnMedia: View {
+    let date: Date
+    var out = false
+    var body: some View {
+        HStack(spacing: 3) {
+            Text(Fmt.hm(date)).font(Typo.body(11, .medium))
+            if out { DoubleCheck(size: 10) }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 7).frame(height: 20)
+        .background(Capsule().fill(Color.black.opacity(0.45)))
+        .padding(7)
+    }
+}
+
+/// Фото или видео в ленте: ширина постоянная, высота по пропорциям кадра (вертикальные выше, горизонтальные ниже).
+struct MediaTile: View {
+    let raw: String
+    var video = false
+    var width: CGFloat = 250
+    var corner: CGFloat = 18
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    private var height: CGFloat {
+        guard let image, image.size.width > 0 else { return width * 0.75 }
+        return min(340, max(130, width * image.size.height / image.size.width))
+    }
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(Pal.fill)
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+                    .frame(width: width, height: height)
+            } else if failed {
+                Image(systemName: video ? "video" : "photo").font(.system(size: 26)).foregroundStyle(Pal.fg3)
+            } else {
+                ProgressView().tint(Pal.fg2)
+            }
+            if video {
+                Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.white)
+                    .frame(width: 52, height: 52).background(Circle().fill(Color.black.opacity(0.4)))
+            }
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .task(id: raw) {
+            if image == nil { image = video ? ThumbCache.shared.cached(raw) : ImageLoader.shared.cached(raw) }
+            guard image == nil else { return }
+            let img = video ? await ThumbCache.shared.load(raw) : await ImageLoader.shared.load(raw)
+            withAnimation(.easeOut(duration: 0.2)) { image = img }
+            failed = img == nil
+        }
+    }
+}
+
+// MARK: - отправка вложений: сразу в ленте, со «Повторить»
+
+struct PendingMedia: Identifiable, Equatable {
+    enum Kind { case voice, note, image, video, file }
+    let id = UUID().uuidString
+    let kind: Kind
+    let url: URL
+    let name: String
+    let mime: String
+    var text = ""
+    var seconds: TimeInterval = 0
+    var replyTo: String? = nil
+    var failed = false
+    var preview: UIImage? = nil
+
+    static func == (a: PendingMedia, b: PendingMedia) -> Bool { a.id == b.id && a.failed == b.failed }
+}
+
+struct PendingMediaBubble: View {
+    let item: PendingMedia
+    let onRetry: () -> Void
+    let onDrop: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Spacer(minLength: 50)
+            if item.failed {
+                Menu {
+                    Button { onRetry() } label: { Label("Повторить", systemImage: "arrow.clockwise") }
+                    Button(role: .destructive) { onDrop() } label: { Label("Удалить", systemImage: "trash") }
+                } label: {
+                    Image(systemName: "exclamationmark.circle.fill").font(.system(size: 22)).foregroundStyle(Pal.danger)
+                        .frame(width: 34, height: 34).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Не отправилось. Повторить или удалить")
+            }
+            VStack(alignment: .trailing, spacing: 4) {
+                content
+                if item.failed {
+                    Button(action: onRetry) {
+                        Label("Повторить", systemImage: "arrow.clockwise").font(Typo.body(12, .semibold)).foregroundStyle(Pal.danger)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private var spinner: some View {
+        Group {
+            if item.failed { Image(systemName: "exclamationmark.circle").font(.system(size: 13)).foregroundStyle(Pal.danger) }
+            else { ProgressView().controlSize(.mini).tint(Pal.onBubOut) }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 20, bottomTrailingRadius: 6, topTrailingRadius: 20, style: .continuous)
+        switch item.kind {
+        case .voice:
+            HStack(spacing: 10) {
+                Image(systemName: "play.fill").font(.system(size: 14)).foregroundStyle(Pal.onAcc)
+                    .frame(width: 36, height: 36).background(Circle().fill(Pal.acc.opacity(0.6)))
+                LevelBars(levels: (0..<40).map { k in CGFloat(0.2 + 0.7 * abs(sin(Double(k) / 2.3))) }, count: 22, color: Pal.onBubOut.opacity(0.6))
+                Text(durationText(item.seconds)).font(Typo.body(12, .medium)).monospacedDigit().foregroundStyle(Pal.onBubOut.opacity(0.7))
+                spinner
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(shape.fill(Pal.bubOut))
+            .accessibilityLabel(item.failed ? "Голосовое не отправилось" : "Голосовое отправляется")
+        case .note:
+            ZStack {
+                Circle().fill(LinearGradient(colors: [Pal.sky.opacity(0.5), Pal.acc.opacity(0.4)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                if item.failed { Image(systemName: "exclamationmark.circle").font(.system(size: 30)).foregroundStyle(.white) }
+                else { ProgressView().controlSize(.large).tint(.white) }
+            }
+            .frame(width: 180, height: 180)
+            .accessibilityLabel(item.failed ? "Кружок не отправился" : "Кружок отправляется")
+        case .image, .video:
+            let w: CGFloat = 250
+            let h: CGFloat = {
+                guard let p = item.preview, p.size.width > 0 else { return 190 }
+                return min(340, max(130, w * p.size.height / p.size.width))
+            }()
+            VStack(alignment: .leading, spacing: 0) {
+                ZStack {
+                    Rectangle().fill(Pal.fill)
+                    if let p = item.preview { Image(uiImage: p).resizable().scaledToFill().frame(width: w, height: h) }
+                    else { Image(systemName: item.kind == .video ? "video" : "photo").font(.system(size: 26)).foregroundStyle(Pal.fg3) }
+                    Color.black.opacity(0.25)
+                    if item.failed { Image(systemName: "exclamationmark.circle").font(.system(size: 30)).foregroundStyle(.white) }
+                    else { ProgressView().controlSize(.large).tint(.white) }
+                }
+                .frame(width: w, height: h)
+                .clipShape(RoundedRectangle(cornerRadius: item.text.isEmpty ? 18 : 16, style: .continuous))
+                if !item.text.isEmpty {
+                    Text(item.text).font(Typo.body(15.5)).foregroundStyle(Pal.onBubOut)
+                        .frame(maxWidth: w - 16, alignment: .leading)
+                        .padding(.horizontal, 8).padding(.vertical, 6)
+                }
+            }
+            .padding(item.text.isEmpty ? 0 : 4)
+            .background { if !item.text.isEmpty { shape.fill(Pal.bubOut) } }
+        case .file:
+            HStack(spacing: 10) {
+                Image(systemName: "doc").font(.system(size: 16)).foregroundStyle(Pal.onBubOut)
+                    .frame(width: 38, height: 38).background(Circle().fill(Pal.onBubOut.opacity(0.1)))
+                Text(item.name).font(Typo.body(14, .medium)).foregroundStyle(Pal.onBubOut).lineLimit(2)
+                spinner
+            }
+            .padding(10)
+            .frame(maxWidth: 260, alignment: .leading)
+            .background(shape.fill(Pal.bubOut))
+        }
+    }
+}
+
+// MARK: - счёт в ленте (макет v22: invCard)
+
+struct InvoiceInfo {
+    let title: String
+    let amountText: String
+    let methodLine: String?
+    let rest: String
+
+    /// Счёт, отправленный из приложения или сайта: первая строка «Счёт: Услуга — 2 500 ₽».
+    static func parse(_ body: String) -> InvoiceInfo? {
+        let lines = body.components(separatedBy: "\n")
+        guard let first = lines.first, first.hasPrefix("Счёт: ") || first.hasPrefix("Счет: ") else { return nil }
+        let head = String(first.dropFirst(6))
+        let parts = head.components(separatedBy: " — ")
+        guard parts.count >= 2 else { return nil }
+        let method = lines.dropFirst().first { $0.hasPrefix("Оплата") || $0.hasPrefix("Реквизиты") || $0.hasPrefix("Оплатить") }
+        return InvoiceInfo(title: parts.dropLast().joined(separator: " — "), amountText: parts.last ?? "",
+                           methodLine: method, rest: lines.dropFirst().joined(separator: "\n"))
+    }
+}
+
+struct InvoiceCard: View {
+    @Environment(Store.self) private var store
+    let message: Message
+    let info: InvoiceInfo
+    let deal: Deal?
+    @State private var showText = false
+
+    var body: some View {
+        let out = message.isOut
+        let paid = deal?.status == "paid"
+        let overdue = deal.map { store.isOverdue($0) } ?? false
+        HStack {
+            if out { Spacer(minLength: 40) }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.text.fill").font(.system(size: 14)).foregroundStyle(Pal.acc)
+                    Text("Счёт на оплату").font(Typo.body(13, .semibold)).foregroundStyle(Pal.fg2)
+                    Spacer(minLength: 8)
+                    status(paid: paid, overdue: overdue)
+                }
+                Text(info.amountText).font(Typo.display(28)).tracking(-0.6).foregroundStyle(Pal.fg).monospacedDigit()
+                Text(info.title).font(Typo.body(15, .medium)).foregroundStyle(Pal.fg).lineLimit(2)
+                if let m = info.methodLine {
+                    Text(m).font(Typo.body(13)).foregroundStyle(Pal.fg2).lineLimit(2)
+                }
+                if showText {
+                    Text(info.rest).font(Typo.body(13)).foregroundStyle(Pal.fg2).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 8) {
+                    Button { withAnimation(.spring(response: 0.3)) { showText.toggle() } } label: {
+                        Text(showText ? "Скрыть" : "Реквизиты").font(Typo.body(14, .semibold)).foregroundStyle(Pal.fg)
+                            .frame(maxWidth: .infinity).frame(height: 38)
+                            .background(Capsule().fill(Pal.fill))
+                    }
+                    .buttonStyle(PressStyle())
+                    if let deal, !paid, out {
+                        Button { Task { await store.markPaid(deal) } } label: {
+                            Text("Оплачено").font(Typo.body(14, .semibold)).foregroundStyle(Pal.onAcc)
+                                .frame(maxWidth: .infinity).frame(height: 38)
+                                .background(Capsule().fill(Pal.acc))
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+                HStack { Spacer(); Text(Fmt.hm(message.date)).font(Typo.body(11)).foregroundStyle(Pal.fg3) }
+            }
+            .padding(14)
+            .frame(width: 270)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Pal.card))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Pal.line, lineWidth: 0.5))
+            .contextMenu {
+                Button { UIPasteboard.general.string = message.body; store.show("Скопировано") } label: { Label("Скопировать текст счёта", systemImage: "doc.on.doc") }
+                if let deal, deal.status == "promised", out {
+                    Button { Task { await store.remindInvoice(deal) } } label: { Label("Напомнить клиенту", systemImage: "bell") }
+                }
+            }
+            if !out { Spacer(minLength: 40) }
+        }
+    }
+
+    @ViewBuilder private func status(paid: Bool, overdue: Bool) -> some View {
+        let (t, c): (String, Color) = paid ? ("Оплачено", Pal.green) : (overdue ? ("Просрочен", Pal.danger) : ("Ждём оплату", Pal.orange))
+        if deal != nil {
+            Text(t).font(Typo.body(12, .semibold)).foregroundStyle(c)
+                .padding(.horizontal, 8).frame(height: 22)
+                .background(Capsule().fill(c.opacity(0.14)))
+        }
+    }
+}

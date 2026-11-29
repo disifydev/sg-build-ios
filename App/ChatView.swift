@@ -92,7 +92,7 @@ struct ChatView: View {
     @State private var dragY: CGFloat = 0
     @State private var highlight: String?
     @State private var pinJump: String?
-    @State private var sendingVoice: [TimeInterval] = []
+    @State private var pendingMedia: [PendingMedia] = []
     @State private var sendHoldTask: Task<Void, Never>?
     /// высота панели ввода (с ответом/подсказкой) — нижний отступ ленты, чтобы последнее сообщение не пряталось под ней
     @State private var bottomH: CGFloat = 0
@@ -102,7 +102,7 @@ struct ChatView: View {
     enum NoteFinish { case send, preview, discard }
 
     enum ChatSheet: String, Identifiable {
-        case folder, remind, templates, attach, translate, schedule, scheduled
+        case folder, remind, templates, attach, translate, schedule, scheduled, invoice
         var id: String { rawValue }
     }
 
@@ -155,6 +155,12 @@ struct ChatView: View {
             // иностранный чат: первое использование перевода — спросить согласие на отправку в ИИ-сервисы
             if let c = contact, foreignLang(c) != nil, store.translateOn, store.aiConsent == nil, !store.fixture { _ = await store.ensureAI(askAgain: false) }
             await store.translateIncoming(convId)
+            // открытый чат: подстраховка к потоку событий — раз в 6 с забрать этот диалог, если дельты не было
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                if Task.isCancelled { break }
+                if Date().timeIntervalSince(store.lastDeltaAt) > 6 { await store.loadPartial([convId]) }
+            }
         }
         .sheet(item: $sheet) { s in
             if let conv, let contact {
@@ -173,17 +179,12 @@ struct ChatView: View {
                         Task { if !(await store.schedule(conv.id, text: t, at: at, replyTo: reply)) { draft = t } }
                     }
                 case .scheduled: ScheduledListSheet(convId: conv.id)
+                case .invoice: InvoiceSheet(convId: conv.id)
                 case .attach:
-                    AttachSheet(canNote: conv.network == "telegram",
-                                onPhoto: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showPhotos = true } },
+                    AttachSheet(onPhoto: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showPhotos = true } },
                                 onFile: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showFiles = true } },
-                                onTemplate: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .templates } },
-                                onVoice: { sheet = nil; store.show("Удерживай кнопку микрофона справа от поля — запись пойдёт, пока держишь") },
-                                onNote: {
-                                    sheet = nil
-                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { videoMode = true }
-                                    store.show("Удерживай кнопку камеры справа от поля — кружок пишется, пока держишь")
-                                })
+                                onInvoice: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .invoice } },
+                                onTemplate: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .templates } })
                         .id(conv.id)
                 }
             }
@@ -278,6 +279,10 @@ struct ChatView: View {
                                 .background(Capsule().fill(Pal.bubIn))
                                 .padding(.vertical, 8)
                         }
+                        if let inv = InvoiceInfo.parse(m.body), (m.attachments ?? []).isEmpty {
+                            InvoiceCard(message: m, info: inv, deal: store.invoiceDeal(for: m, conv: conv))
+                                .id(m.id)
+                        } else {
                         Bubble(message: m,
                                highlighted: highlight == m.id,
                                canUnsend: canUnsend(m, conv),
@@ -295,12 +300,14 @@ struct ChatView: View {
                                })
                             .id(m.id)
                             .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
+                        }
                     }
                     ForEach(sending, id: \.self) { t in
                         pendingBubble(t).id("pending-" + t)
                     }
-                    ForEach(sendingVoice, id: \.self) { t in
-                        pendingVoice(t).id("pending-voice-\(t)")
+                    ForEach(pendingMedia) { p in
+                        PendingMediaBubble(item: p, onRetry: { Task { await upload(p) } }, onDrop: { dropPending(p) })
+                            .id("pending-media-" + p.id)
                     }
                     if let t = store.typing[conv.id], Date().timeIntervalSince(t.at) < 5 {
                         TypingDots().frame(maxWidth: .infinity, alignment: .leading).id("typing")
@@ -308,7 +315,7 @@ struct ChatView: View {
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .padding(.horizontal, 12)
-                .padding(.top, conv.pins.isEmpty ? 150 : 204)
+                .padding(.top, conv.pins.isEmpty ? 104 : 158)
                 .padding(.bottom, bottomH > 0 ? bottomH + 12 : 96 + extra)
                 .animation(.spring(response: 0.35, dampingFraction: 0.85), value: msgs.count)
             }
@@ -342,38 +349,22 @@ struct ChatView: View {
                 pinJump = nil
             }
             .onChange(of: sending.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+            .onChange(of: pendingMedia.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
             .onChange(of: inputFocused) { _, f in
                 if f { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } } }
             }
         }
     }
 
-    /// Мгновенная заглушка голосового в ленте, пока файл загружается.
-    private func pendingVoice(_ sec: TimeInterval) -> some View {
-        HStack {
-            Spacer(minLength: 60)
-            HStack(spacing: 10) {
-                Image(systemName: "waveform").font(.system(size: 16, weight: .semibold))
-                LevelBars(levels: (0..<40).map { k in CGFloat(0.2 + 0.7 * abs(sin(Double(k) / 2.3))) }, count: 22, color: Pal.onAcc)
-                Text(durationText(sec)).font(Typo.body(12, .medium)).monospacedDigit()
-                ProgressView().controlSize(.mini).tint(Pal.onAcc)
-            }
-            .foregroundStyle(Pal.onAcc)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 20, bottomTrailingRadius: 6, topTrailingRadius: 20, style: .continuous).fill(Pal.acc.opacity(0.75)))
-        }
-        .transition(.move(edge: .bottom).combined(with: .opacity))
-    }
-
     private func pendingBubble(_ t: String) -> some View {
         HStack {
             Spacer(minLength: 60)
             HStack(alignment: .bottom, spacing: 6) {
-                Text(t).font(Typo.body(15.5)).foregroundStyle(Pal.onAcc)
-                Image(systemName: "clock").font(.system(size: 10)).foregroundStyle(Pal.onAcc.opacity(0.6))
+                Text(t).font(Typo.body(15.5)).foregroundStyle(Pal.onBubOut)
+                Image(systemName: "clock").font(.system(size: 10)).foregroundStyle(Pal.onBubOut.opacity(0.6))
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 20, bottomTrailingRadius: 6, topTrailingRadius: 20, style: .continuous).fill(Pal.acc.opacity(0.7)))
+            .background(UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 20, bottomTrailingRadius: 6, topTrailingRadius: 20, style: .continuous).fill(Pal.bubOut.opacity(0.85)))
         }
     }
 
@@ -396,12 +387,12 @@ struct ChatView: View {
         let promised = store.deals(of: contact.id).last { $0.status == "promised" }
         return VStack(spacing: 10) {
             HStack(spacing: 10) {
-                CircleButton(system: "chevron.left", iconSize: 18) { store.pop() }
+                backButton(conv)
                 Button { store.open(.client(contact.id)) } label: {
                     VStack(spacing: 1) {
                         Text(store.name(contact)).font(Typo.body(15, .semibold)).foregroundStyle(Pal.fg).lineLimit(1)
                         HStack(spacing: 4) {
-                            Circle().fill(net.color).frame(width: 7, height: 7)
+                            NetLogo(net: conv.network, size: 13)
                             if let st = store.statusLine(conv.id) {
                                 Text(st).font(Typo.body(11, .medium)).foregroundStyle(Pal.acc).lineLimit(1)
                                     .transition(.opacity)
@@ -420,36 +411,18 @@ struct ChatView: View {
                 }
                 .buttonStyle(PressStyle())
                 .glassCapsule(interactive: true)
+                .contextMenu {
+                    Button { sheet = .folder } label: { Label("Папка: " + (f?.name ?? "без папки"), systemImage: "folder") }
+                    Button { sheet = .remind } label: { Label(rem.map { "Напоминание: " + Fmt.remShort($0.date) } ?? "Напомнить", systemImage: "bell") }
+                    if let promised, promised.amount > 0 {
+                        Button(role: .destructive) { undoPromise(contact.id, promised) } label: { Label("Снять «Ждём оплату»", systemImage: "xmark.circle") }
+                    }
+                }
                 Button { store.open(.client(contact.id)) } label: {
                     Avatar(name: contact.name, hue: contact.displayHue, url: contact.avatar, size: 44)
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityLabel("Карточка клиента")
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    Chip(text: f?.name ?? "Без папки", dot: Color(css: f?.color), height: 32, fontSize: 13) { sheet = .folder }
-                    if let promised, promised.amount > 0 {
-                        Chip(text: Fmt.money(promised.amount, currency: store.state.workspace?.currency), height: 32, fontSize: 13) { store.open(.client(contact.id)) }
-                            .contextMenu {
-                                Button(role: .destructive) { undoPromise(contact.id, promised) } label: { Label("Снять обещание", systemImage: "xmark.circle") }
-                            }
-                    }
-                    ForEach(contact.tags ?? [], id: \.self) { t in
-                        tagChip(t, contact: contact)
-                    }
-                    if let rem {
-                        Chip(text: "⏰ " + Fmt.remShort(rem.date), height: 32, fontSize: 13) { sheet = .remind }
-                            .contextMenu {
-                                Button { sheet = .remind } label: { Label("Перенести", systemImage: "clock") }
-                                Button { done(rem, contact.id) } label: { Label("Готово", systemImage: "checkmark") }
-                                Button(role: .destructive) { removeReminder(rem, contact.id) } label: { Label("Удалить напоминание", systemImage: "trash") }
-                            }
-                    } else {
-                        Chip(text: "🔔 Напомнить", height: 32, fontSize: 13) { sheet = .remind }
-                    }
-                }
-                .padding(.vertical, 2)
             }
             if let pid = conv.pins.first, let pm = store.messages(conv.id).first(where: { $0.id == pid }) {
                 pinnedBar(pm, conv)
@@ -459,6 +432,26 @@ struct ChatView: View {
         .padding(.top, 8)
         .padding(.bottom, 14)
         .background(LinearGradient(stops: [.init(color: Pal.page.opacity(0.97), location: 0), .init(color: Pal.page.opacity(0.85), location: 0.55), .init(color: Pal.page.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
+    }
+
+    /// «Назад» в капсуле: сколько непрочитанных в других чатах (как в Telegram).
+    private func backButton(_ conv: Conversation) -> some View {
+        let other: Int = max(0, store.totalUnread - (conv.isMuted || conv.isArchived ? 0 : conv.unread))
+        return Button { haptic(); store.pop() } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold))
+                if other > 0 {
+                    Text(other > 99 ? "99+" : "\(other)").font(Typo.body(15, .semibold)).monospacedDigit()
+                }
+            }
+            .foregroundStyle(Pal.fg)
+            .padding(.horizontal, other > 0 ? 12 : 0)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+        .glassCapsule(interactive: true)
+        .accessibilityLabel(other > 0 ? "Назад, непрочитанных: \(other)" : "Назад")
     }
 
     /// Закреплённое сообщение: нажатие — к сообщению, крестик — открепить.
@@ -707,7 +700,8 @@ struct ChatView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 switch recPhase {
                 case .idle:
-                    CircleButton(system: "plus", iconSize: 20) { sheet = .attach }
+                    CircleButton(system: "paperclip", iconSize: 19) { sheet = .attach }
+                        .accessibilityLabel("Прикрепить")
                     textField
                 case .recording:
                     recordingBar
@@ -886,14 +880,12 @@ struct ChatView: View {
         let recording: Bool = phase == .recording
         let sendMode: Bool = hasText || phase == .locked || phase == .preview
         let icon: String = sendMode ? "arrow.up" : (videoMode && canNote ? "video" : "mic")
-        let filled: Bool = sendMode || uploading || recording
+        let filled: Bool = sendMode || recording
         let recIcon: String = notePhase == .recording ? "video.fill" : "mic.fill"
         return ZStack {
-            if uploading { ProgressView().tint(Pal.onAcc) } else {
-                Image(systemName: recording ? recIcon : icon)
-                    .font(.system(size: 19, weight: sendMode ? .bold : .regular))
-                    .foregroundStyle(filled ? Pal.onAcc : Pal.fg)
-            }
+            Image(systemName: recording ? recIcon : icon)
+                .font(.system(size: 19, weight: sendMode ? .bold : .regular))
+                .foregroundStyle(filled ? Pal.onAcc : Pal.fg)
         }
         .frame(width: 44, height: 44)
         .background(Circle().fill(recording ? Pal.danger : (filled ? Pal.acc : .clear)))
@@ -1191,32 +1183,50 @@ struct ChatView: View {
             return
         }
         haptic(.medium)
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { sendingVoice.append(sec) }
-        await uploadAndSend(url: url, name: "Голосовое.m4a", mime: "audio/mp4", round: false)
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { sendingVoice.removeAll { $0 == sec } }
+        enqueue(PendingMedia(kind: .voice, url: url, name: "Голосовое.m4a", mime: "audio/mp4", seconds: sec))
     }
 
     private func sendNote(_ url: URL) async {
-        await uploadAndSend(url: url, name: "note.mov", mime: "video/quicktime", round: true)
+        enqueue(PendingMedia(kind: .note, url: url, name: "note.mov", mime: "video/quicktime", seconds: cam.elapsed))
     }
 
-    private func uploadAndSend(url: URL, name: String, mime: String, round: Bool) async {
-        if store.fixture { store.show("Отправлено"); return }
-        uploading = true
-        defer {
-            uploading = false
-            try? FileManager.default.removeItem(at: url)
+    /// Вложение сразу появляется в ленте заглушкой; файл не удаляется, пока не ушёл (для «Повторить»).
+    private func enqueue(_ p: PendingMedia) {
+        var p = p
+        p.replyTo = replyTo?.id
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+            pendingMedia.append(p)
+            replyTo = nil
         }
+        Task { await upload(p) }
+    }
+
+    private func upload(_ p: PendingMedia) async {
+        if let i = pendingMedia.firstIndex(where: { $0.id == p.id }) { pendingMedia[i].failed = false }
+        if store.fixture { return }
+        var ok = false
         do {
-            let data = try Data(contentsOf: url)
-            let att = try await API.upload(data: data, name: name, mime: mime)
-            let reply = replyTo
-            if await store.send(convId, text: "", attachments: [att], round: round, replyTo: reply?.id) {
-                withAnimation { replyTo = nil }
-            }
+            let data = try Data(contentsOf: p.url)
+            let att = try await API.upload(data: data, name: p.name, mime: p.mime)
+            ok = await store.send(convId, text: p.text, attachments: [att], round: p.kind == .note, replyTo: p.replyTo, translate: !p.text.isEmpty && canTranslate)
         } catch {
             store.show(friendly(error), ok: false)
         }
+        if ok {
+            try? FileManager.default.removeItem(at: p.url)
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { pendingMedia.removeAll { $0.id == p.id } }
+        } else if let i = pendingMedia.firstIndex(where: { $0.id == p.id }) {
+            withAnimation { pendingMedia[i].failed = true }
+        }
+    }
+
+    private func dropPending(_ p: PendingMedia) {
+        try? FileManager.default.removeItem(at: p.url)
+        withAnimation { pendingMedia.removeAll { $0.id == p.id } }
+    }
+
+    private func tempFile(_ ext: String) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("send-" + String(UUID().uuidString.prefix(8)) + "." + ext)
     }
 
     private func apply(_ intent: Intent, _ contact: Contact) async {
@@ -1242,40 +1252,46 @@ struct ChatView: View {
 
     private func sendPhoto(_ item: PhotosPickerItem) async {
         defer { photoItem = nil }
-        uploading = true
-        defer { uploading = false }
         do {
             guard let data = try await item.loadTransferable(type: Data.self) else { return }
             let isVideo = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
-            let ext = isVideo ? "mp4" : "jpg"
-            let mime = isVideo ? "video/mp4" : "image/jpeg"
             var payload = data
-            if !isVideo, let img = UIImage(data: data), let jpg = img.jpegData(compressionQuality: 0.85) { payload = jpg }
-            let att = try await API.upload(data: payload, name: "photo-\(Int(Date().timeIntervalSince1970)).\(ext)", mime: mime)
-            let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-            if await store.send(convId, text: text, attachments: [att], replyTo: replyTo?.id, translate: canTranslate) {
-                draft = ""
-                replyTo = nil
+            var preview: UIImage?
+            if !isVideo, let img = UIImage(data: data) {
+                if let jpg = img.jpegData(compressionQuality: 0.85) { payload = jpg }
+                preview = img.preparingThumbnail(of: CGSize(width: 600, height: 600 * img.size.height / max(1, img.size.width))) ?? img
             }
+            let url = tempFile(isVideo ? "mp4" : "jpg")
+            try payload.write(to: url)
+            if isVideo { preview = await localVideoFrame(url) }
+            let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            draft = ""
+            enqueue(PendingMedia(kind: isVideo ? .video : .image, url: url, name: "photo-\(Int(Date().timeIntervalSince1970)).\(isVideo ? "mp4" : "jpg")",
+                                 mime: isVideo ? "video/mp4" : "image/jpeg", text: text, preview: preview))
         } catch {
             store.show(friendly(error), ok: false)
         }
     }
 
+    private func localVideoFrame(_ url: URL) async -> UIImage? {
+        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 600, height: 600)
+        guard let cg = try? await gen.image(at: CMTime(seconds: 0.05, preferredTimescale: 600)).image else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
     private func sendFile(_ url: URL) async {
-        uploading = true
-        defer { uploading = false }
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         do {
             let data = try Data(contentsOf: url)
             let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-            let att = try await API.upload(data: data, name: url.lastPathComponent, mime: mime)
+            let local = tempFile(url.pathExtension.isEmpty ? "bin" : url.pathExtension)
+            try data.write(to: local)
             let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-            if await store.send(convId, text: text, attachments: [att], replyTo: replyTo?.id, translate: canTranslate) {
-                draft = ""
-                replyTo = nil
-            }
+            draft = ""
+            enqueue(PendingMedia(kind: .file, url: local, name: url.lastPathComponent, mime: mime, text: text))
         } catch {
             store.show(friendly(error), ok: false)
         }
@@ -1332,6 +1348,15 @@ struct ChatView: View {
             videoMode = true
             notePhase = .locked
             cam.elapsed = 23
+        case "chat-pending":
+            let tmp = FileManager.default.temporaryDirectory
+            pendingMedia = [
+                PendingMedia(kind: .image, url: tmp.appendingPathComponent("a.jpg"), name: "a.jpg", mime: "image/jpeg", preview: fixtureImage("fixture:pending")),
+                PendingMedia(kind: .voice, url: tmp.appendingPathComponent("b.m4a"), name: "b.m4a", mime: "audio/mp4", seconds: 14),
+                PendingMedia(kind: .voice, url: tmp.appendingPathComponent("c.m4a"), name: "c.m4a", mime: "audio/mp4", seconds: 6, failed: true),
+            ]
+        case "chat-invoice":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { sheet = .attach }
         case "chat-voice-rec":
             recorder.phase = .recording
             recorder.elapsed = 4
@@ -1365,7 +1390,11 @@ struct Bubble: View {
         let atts: [Attachment] = message.attachments ?? []
         let bare: Bool = atts.count == 1 && atts[0].round == true && message.body.isEmpty && message.replyTo == nil
         let voiceOnly: Bool = atts.count == 1 && atts[0].kind == "audio" && message.body.isEmpty
-        let pad: CGFloat = bare || (atts.isEmpty && message.replyTo == nil) ? 0 : 4
+        // только фото/видео без подписи: без пузыря, время поверх кадра
+        let mediaOnly: Bool = !atts.isEmpty && message.body.isEmpty && message.replyTo == nil
+            && atts.allSatisfy { ($0.kind == "image" || $0.kind == "video") && $0.round != true }
+        let hasMedia: Bool = atts.contains { ($0.kind == "image" || $0.kind == "video") && $0.round != true }
+        let pad: CGFloat = bare || mediaOnly || (atts.isEmpty && message.replyTo == nil) ? 0 : 4
         HStack {
             if out { Spacer(minLength: 60) }
             VStack(alignment: .leading, spacing: 4) {
@@ -1373,21 +1402,22 @@ struct Bubble: View {
                     quote(q, out: out)
                 }
                 ForEach(Array(atts.enumerated()), id: \.offset) { i, a in
-                    attachment(a, index: i, out: out, showTime: voiceOnly)
+                    attachment(a, index: i, out: out, showTime: voiceOnly, timeOnMedia: mediaOnly && i == atts.count - 1, corner: mediaOnly ? 18 : 16)
                 }
                 if !message.body.isEmpty || atts.isEmpty {
                     textBlock(out: out)
+                        .frame(maxWidth: hasMedia ? 250 : nil, alignment: .leading)
                     if let link = message.firstLink {
                         LinkPreviewCard(url: link, out: out).padding(.horizontal, atts.isEmpty && message.replyTo == nil ? 6 : 0).padding(.bottom, 6)
                     }
-                } else if !bare && !voiceOnly {
+                } else if !bare && !voiceOnly && !mediaOnly {
                     // кружок и голосовое показывают время сами (капсула у круга / строка под волной)
                     HStack { Spacer(); time(out: out) }.padding(.horizontal, 8).padding(.bottom, 2)
                 }
             }
             .padding(.horizontal, pad)
             .padding(.vertical, pad)
-            .background { if !bare { bubbleShape(out: out) } }
+            .background { if !bare && !mediaOnly { bubbleShape(out: out) } }
             .overlay {
                 if highlighted {
                     RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Pal.acc, lineWidth: 2)
@@ -1482,31 +1512,26 @@ struct Bubble: View {
     private func quote(_ q: ReplyRef, out: Bool) -> some View {
         Button { onQuoteTap(q.id) } label: {
             HStack(spacing: 8) {
-                Rectangle().fill(out ? Pal.onAcc.opacity(0.6) : Pal.acc).frame(width: 3).clipShape(Capsule())
+                Rectangle().fill(Pal.acc).frame(width: 3).clipShape(Capsule())
                 VStack(alignment: .leading, spacing: 1) {
                     Text(q.dir == "out" ? "Вы" : "Клиент").font(Typo.body(12, .semibold))
-                        .foregroundStyle(out ? Pal.onAcc.opacity(0.8) : Pal.acc)
+                        .foregroundStyle(Pal.acc)
                     Text(q.text).font(Typo.body(13)).lineLimit(2)
-                        .foregroundStyle((out ? Pal.onAcc : Pal.fg).opacity(0.75))
+                        .foregroundStyle((out ? Pal.onBubOut : Pal.fg).opacity(0.75))
                         .multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
             .frame(maxWidth: 260, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill((out ? Pal.onAcc : Pal.fg).opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill((out ? Pal.onBubOut : Pal.fg).opacity(0.08)))
         }
         .buttonStyle(.plain)
     }
 
     @ViewBuilder private func bubbleShape(out: Bool) -> some View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: out ? 20 : 6, bottomTrailingRadius: out ? 6 : 20, topTrailingRadius: 20, style: .continuous)
-        if out {
-            shape.fill(Pal.acc)
-        } else {
-            shape.fill(Pal.bubIn)
-                .overlay(shape.stroke(Pal.line, lineWidth: 0.5))
-        }
+        shape.fill(out ? Pal.bubOut : Pal.bubIn)
     }
 
     private func time(out: Bool) -> some View {
@@ -1514,21 +1539,26 @@ struct Bubble: View {
             Text(Fmt.hm(message.date)).font(Typo.body(11))
             if out { DoubleCheck(size: 10) }
         }
-        .foregroundStyle((out ? Pal.onAcc : Pal.fg).opacity(0.62))
+        .foregroundStyle((out ? Pal.onBubOut : Pal.fg).opacity(0.62))
     }
 
+    /// Текст всегда по левому краю, перевод мелко под оригиналом, время в правом нижнем углу.
     private func textBlock(out: Bool) -> some View {
-        VStack(alignment: .trailing, spacing: 2) {
-            Text(message.body.isEmpty ? "Вложение" : message.body)
-                .font(Typo.body(15.5))
-                .foregroundStyle(out ? Pal.onAcc : Pal.fg)
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-            if let tr = message.translation, !tr.text.isEmpty {
-                Text((out ? "вы написали: " : "перевод: ") + tr.text)
-                    .font(Typo.body(13))
-                    .foregroundStyle((out ? Pal.onAcc : Pal.fg).opacity(0.6))
+        TrailingTimeLayout {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(message.body.isEmpty ? "Вложение" : message.body)
+                    .font(Typo.body(15.5))
+                    .foregroundStyle(out ? Pal.onBubOut : Pal.fg)
+                    .lineSpacing(2)
+                    .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
+                if let tr = message.translation, !tr.text.isEmpty {
+                    Text((out ? "вы написали: " : "перевод: ") + tr.text)
+                        .font(Typo.body(13))
+                        .foregroundStyle((out ? Pal.onBubOut : Pal.fg).opacity(0.6))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             time(out: out)
         }
@@ -1537,19 +1567,16 @@ struct Bubble: View {
         .padding(.bottom, 6)
     }
 
-    @ViewBuilder private func attachment(_ a: Attachment, index: Int, out: Bool, showTime: Bool = false) -> some View {
+    @ViewBuilder private func attachment(_ a: Attachment, index: Int, out: Bool, showTime: Bool = false, timeOnMedia: Bool = false, corner: CGFloat = 16) -> some View {
         let url = API.media(a.url)
         switch a.kind {
-        case "image":
+        case "image", "video" where a.round != true:
             Button { onOpenMedia(index) } label: {
-                RemoteImage(raw: a.url)
-                    .frame(width: 230, height: 180)
-                    .background(placeholder("photo"))
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .contentShape(Rectangle())
+                MediaTile(raw: a.url, video: a.kind == "video", corner: corner)
+                    .overlay(alignment: .bottomTrailing) { if timeOnMedia { TimeOnMedia(date: message.date, out: out) } }
             }
             .buttonStyle(PressStyle())
-            .accessibilityLabel("Фото, открыть")
+            .accessibilityLabel(a.kind == "video" ? "Видео, смотреть" : "Фото, открыть")
         case "audio":
             AudioBubble(url: url, raw: a.url, out: out, message: message, showTime: showTime, mime: a.mime)
         case "video" where a.round == true:
@@ -1575,13 +1602,13 @@ struct Bubble: View {
             Button { if let url { Task { await openFile(url, a) } } } label: {
                 HStack(spacing: 10) {
                     ZStack {
-                        Circle().fill(out ? Pal.onAcc.opacity(0.12) : Pal.fg.opacity(0.15))
+                        Circle().fill(out ? Pal.onBubOut.opacity(0.12) : Pal.fg.opacity(0.15))
                         if loadingFile { ProgressView() } else { Image(systemName: "doc").font(.system(size: 16)) }
                     }
                     .frame(width: 38, height: 38)
                     Text(a.name ?? "Файл").font(Typo.body(14, .medium)).lineLimit(2)
                 }
-                .foregroundStyle(out ? Pal.onAcc : Pal.fg)
+                .foregroundStyle(out ? Pal.onBubOut : Pal.fg)
                 .padding(8)
                 .frame(maxWidth: 240, alignment: .leading)
             }

@@ -26,6 +26,7 @@ extension Store {
         switch event {
         case "delta":
             let ids = (obj?["c"] as? [String]) ?? []
+            lastDeltaAt = Date()
             Task { await loadPartial(ids) }
         case "typing":
             guard let c = obj?["c"] as? String else { return }
@@ -38,7 +39,8 @@ extension Store {
             guard let c = obj?["c"] as? String else { return }
             presence[c] = Presence(online: obj?["online"] as? Bool, lastSeen: obj?["lastSeen"] as? String)
         default:
-            if data.contains("changed") { Task { await loadState() } }
+            // за дельтой сервер всегда шлёт «changed» — диалоги уже обновлены, весь кабинет не перечитываем
+            if data.contains("changed"), Date().timeIntervalSince(lastDeltaAt) > 3 { Task { await loadState() } }
         }
     }
 
@@ -127,9 +129,28 @@ extension Store {
     /// everyone — сперва удалить сообщения и у собеседника (Telegram).
     func deleteChat(_ convId: String, everyone: Bool) async {
         guard let c = conversation(convId) else { return }
+        // У собеседника можно удалить только наши сообщения и только в Telegram и WhatsApp (как «Удалить у всех» на сайте).
+        // Его сообщения мессенджеры удалить не дают — говорим об этом прямо.
+        var okText = "Чат удалён"
         if everyone && !fixture {
-            for m in messages(convId) where m.externalId != nil {
-                _ = try? await API.send("POST", "/api/messages/delete/", json: ["messageId": m.id, "mode": "everyone"])
+            if c.network == "telegram" || c.network == "whatsapp" {
+                await loadHistory(convId)
+                let mine = messages(convId).filter { $0.isOut && $0.externalId != nil }
+                var done = 0
+                var failed = 0
+                var reason: String?
+                for m in mine {
+                    do { _ = try await API.send("POST", "/api/messages/delete/", json: ["messageId": m.id, "mode": "everyone"]); done += 1 }
+                    catch { failed += 1; reason = reason ?? friendly(error) }
+                }
+                if failed > 0 {
+                    show("У собеседника удалено \(done) из \(mine.count) ваших сообщений: " + (reason ?? "ошибка"), ok: false)
+                    return
+                }
+                okText = done > 0 ? "Удалено у вас; у собеседника удалены ваши сообщения (\(done)). Его сообщения \(NetInfo.of(c.network).name) удалить не даёт"
+                                  : "Чат удалён. Ваших сообщений у собеседника не было"
+            } else {
+                okText = "Чат удалён только у вас: \(NetInfo.of(c.network).name) не даёт удалять у собеседника"
             }
         }
         if fixture {
@@ -137,7 +158,7 @@ extension Store {
             show(everyone ? "Удалено у вас и у собеседника" : "Чат удалён")
             return
         }
-        await act(["type": "removeContact", "contactId": c.contactId], ok: everyone ? "Удалено у вас и у собеседника" : "Чат удалён")
+        await act(["type": "removeContact", "contactId": c.contactId], ok: okText)
     }
 
     func block(_ contactId: String, _ on: Bool) async {

@@ -133,6 +133,10 @@ final class Store {
 
     @ObservationIgnored var etag: String?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
+    /// последняя строка из /api/events (включая ping раз в 20 с) — по ней сторож переподключает поток
+    @ObservationIgnored var lastEventAt = Date.distantPast
+    /// последняя дельта: следующий за ней «changed» не перечитывает весь кабинет второй раз
+    @ObservationIgnored var lastDeltaAt = Date.distantPast
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var reloadPending = false
@@ -290,6 +294,7 @@ final class Store {
             apply(r.state)
             if let u = r.user { user = u }
             lastError = nil
+            if PayBook.shared.server == nil { Task { await PayBook.shared.sync(self) } }
         } catch {
             lastError = friendly(error)
         }
@@ -640,9 +645,13 @@ final class Store {
         stopLive()
         eventsTask = Task { [weak self] in await self?.eventsLoop() }
         pollTask = Task { [weak self] in
+            var tick = 0
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 60_000_000_000)
-                await self?.loadState()
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                tick += 1
+                guard let self else { return }
+                // поток событий молчит — опрашиваем чаще; живой — раз в минуту на всякий случай
+                if Date().timeIntervalSince(self.lastEventAt) > 40 || tick % 4 == 0 { await self.loadState() }
             }
         }
     }
@@ -653,7 +662,29 @@ final class Store {
     }
 
     private func eventsLoop() async {
+        var first = true
         while !Task.isCancelled {
+            if !first { await loadState() }   // после обрыва — забрать пропущенное
+            first = false
+            lastEventAt = Date()
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { [weak self] in await self?.readEvents() }
+                group.addTask { [weak self] in
+                    // сторож: сервер шлёт ping каждые 20 с; 45 с тишины — соединение мёртвое, переподключаемся
+                    while !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 5_000_000_000)
+                        guard let self else { return }
+                        if await Date().timeIntervalSince(self.lastEventAt) > 45 { return }
+                    }
+                }
+                await group.next()
+                group.cancelAll()
+            }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
+    }
+
+    private func readEvents() async {
             do {
                 var req = URLRequest(url: API.url("/api/events/"))
                 req.timeoutInterval = 600
@@ -663,6 +694,7 @@ final class Store {
                     var event = "message"
                     for try await line in bytes.lines {
                         if Task.isCancelled { break }
+                        lastEventAt = Date()
                         if line.hasPrefix("event:") {
                             event = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
                         } else if line.hasPrefix("data:") {
@@ -672,8 +704,6 @@ final class Store {
                     }
                 }
             } catch {}
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-        }
     }
 
     // MARK: - локальные настройки

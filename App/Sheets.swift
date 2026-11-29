@@ -117,51 +117,53 @@ struct TemplatesSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     let onPick: (String) -> Void
-    private let fallback = [
-        "Здравствуйте! Спасибо, что написали. Подскажите, что вас интересует?",
-        "Отправляю реквизиты для оплаты. После оплаты пришлите, пожалуйста, скрин.",
-        "Напоминаю о нашем разговоре — актуально?",
-        "Спасибо за оплату! Всё получили.",
-    ]
+    @State private var editing: Template?
+    @State private var creating = false
 
     var body: some View {
-        let list = store.state.templates.isEmpty ? fallback.map { ("", $0) } : store.state.templates.map { ($0.title, $0.text) }
-        SheetBox(title: "Шаблоны ответов", subtitle: store.state.templates.isEmpty ? "Свои шаблоны заводятся в веб-версии" : nil) {
-            ForEach(list.indices, id: \.self) { i in
+        // один источник — шаблоны кабинета с сервера (те же, что на сайте); своих запасных нет
+        let list = store.state.templates
+        SheetBox(title: "Шаблоны ответов", subtitle: list.isEmpty ? "Шаблонов пока нет — создайте первый, он появится и на сайте" : nil) {
+            ForEach(list) { t in
                 Button {
-                    dismiss(); onPick(list[i].1)
+                    dismiss(); onPick(t.text)
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        if !list[i].0.isEmpty { Text(list[i].0).font(Typo.body(13, .semibold)).foregroundStyle(Pal.acc) }
-                        Text(list[i].1).font(Typo.body(15)).foregroundStyle(Pal.fg).multilineTextAlignment(.leading).lineSpacing(3)
+                        if !t.title.isEmpty { Text(t.title).font(Typo.body(13, .semibold)).foregroundStyle(Pal.acc) }
+                        Text(t.text).font(Typo.body(15)).foregroundStyle(Pal.fg).multilineTextAlignment(.leading).lineSpacing(3).lineLimit(4)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle())
+                .contextMenu {
+                    Button { editing = t } label: { Label("Изменить", systemImage: "pencil") }
+                    Button(role: .destructive) {
+                        Task { await store.act(["type": "removeTemplate", "id": t.id], ok: "Шаблон удалён") }
+                    } label: { Label("Удалить", systemImage: "trash") }
+                }
             }
+            SheetOption(icon: "plus", title: "Новый шаблон", action: { creating = true })
         }
+        .task { await store.loadState(force: true) }
+        .sheet(item: $editing) { t in TemplateEditSheet(template: t) }
+        .sheet(isPresented: $creating) { TemplateEditSheet(template: nil) }
     }
 }
 
 struct AttachSheet: View {
-    var canNote = false
     let onPhoto: () -> Void
     let onFile: () -> Void
+    let onInvoice: () -> Void
     let onTemplate: () -> Void
-    let onVoice: () -> Void
-    let onNote: () -> Void
 
     var body: some View {
         SheetBox(title: "Прикрепить") {
-            SheetOption(icon: "photo", title: "Фото или видео", action: onPhoto)
-            SheetOption(icon: "folder", title: "Файл", action: onFile)
-            SheetOption(icon: "mic", title: "Голосовое", subtitle: "удерживай микрофон справа от поля", action: onVoice)
-            if canNote {
-                SheetOption(icon: "video.circle", title: "Кружок", subtitle: "видео в круге до минуты, только Telegram", action: onNote)
-            }
-            SheetOption(icon: "tag", title: "Шаблон", action: onTemplate)
+            SheetOption(icon: "photo.on.rectangle", title: "Фото или видео", action: onPhoto)
+            SheetOption(icon: "doc", title: "Файл", action: onFile)
+            SheetOption(icon: "rublesign.circle", title: "Счёт", subtitle: "сумма, услуга и реквизиты — клиенту в чат", action: onInvoice)
+            SheetOption(icon: "text.bubble", title: "Шаблон", action: onTemplate)
         }
     }
 }

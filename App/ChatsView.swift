@@ -650,7 +650,7 @@ struct ChatDeleteDialog: ViewModifier {
         let name = store.name(store.contact(c?.contactId))
         content.confirmationDialog("Удалить чат «\(name)»?", isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }), titleVisibility: .visible) {
             if let c {
-                if c.network == "telegram" {
+                if c.network == "telegram" || c.network == "whatsapp" {
                     Button("Удалить у меня и у собеседника", role: .destructive) { Task { await store.deleteChat(c.id, everyone: true) } }
                     Button("Удалить только у меня", role: .destructive) { Task { await store.deleteChat(c.id, everyone: false) } }
                 } else {
