@@ -228,10 +228,12 @@ struct LessonSheet: View {
     var body: some View {
         let s = store.subject(of: lesson)
         SheetBox(title: s?.name ?? "Занятие", subtitle: store.name(store.contact(lesson.contactId)) + " · " + Fmt.whenFull(lesson.start) + " · \(lesson.minutes) мин") {
-            SheetOption(icon: "bubble.left", title: "Написать ученику", action: {
-                dismiss()
-                store.open(.chat(lesson.conversationId))
-            })
+            if let cid = lesson.conversationId {
+                SheetOption(icon: "bubble.left", title: "Написать клиенту", action: {
+                    dismiss()
+                    store.open(.chat(cid))
+                })
+            }
             SheetOption(icon: "pencil", title: "Изменить время и предмет", action: { edit = true })
             SheetOption(icon: "arrow.right.circle", title: "Перенести на завтра", subtitle: Fmt.whenFull(lesson.start.addingTimeInterval(86400)), action: {
                 dismiss()
