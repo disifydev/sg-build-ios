@@ -24,7 +24,8 @@ concurrency:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 60
+    # 60 мин не хватало, когда симулятор зависал: каждый снимок ждал по 77 с (прогоны 46038061876, 46210008593)
+    timeout-minutes: 100
     env:
       SCHEME: Sguardo
       BUNDLE_ID: dev.disify.batch
@@ -73,18 +74,14 @@ jobs:
             xcrun simctl list devices | grep "$UDID" | grep -q Booted && break; sleep 3
           done
           xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
+          # «Booted» в списке ещё не значит, что SpringBoard готов: ждём полной загрузки
+          perl -e 'alarm shift; exec @ARGV' 300 xcrun simctl bootstatus "$UDID" -b || echo "bootstatus не дождался"
           xcrun simctl install "$UDID" build/dd/Build/Products/Debug-iphonesimulator/$SCHEME.app
 
       - name: Прогрев симулятора (первые запуски после установки медленные)
-        timeout-minutes: 4
+        timeout-minutes: 12
         continue-on-error: true
-        run: |
-          UDID=$(cat .udid)
-          for i in 1 2; do
-            perl -e 'alarm shift; exec @ARGV' 90 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -fixture -login || true
-            sleep 8
-          done
-          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+        run: bash tools/warm.sh
 
       - name: Снимок 00-live (живой запуск без данных, сервер отвечает 401 и открывается вход)
         timeout-minutes: 2
@@ -107,7 +104,7 @@ jobs:
         run: bash tools/shot.sh 05-client -fixture -screen client
       - name: Снимок 06-today (сегодня)
         timeout-minutes: 2
-        run: bash tools/shot.sh 06-today -fixture -screen today
+        run: bash tools/shot.sh 06-payments -fixture -screen payments
       - name: Снимок 07-summary (сводка)
         timeout-minutes: 2
         run: bash tools/shot.sh 07-summary -fixture -screen summary
@@ -205,6 +202,48 @@ jobs:
       - name: Снимок 38-client-voice (материалы, голосовые)
         timeout-minutes: 2
         run: bash tools/shot.sh 38-client-voice -fixture -screen client-materials -bottom -mtab voice
+      - name: Снимок 39-billing (реквизиты и услуги)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 39-billing -fixture -screen billing
+      - name: Снимок 40-invoice (счёт в чат)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 40-invoice -fixture -screen payments -invoice
+      - name: Снимок 41-paysheet (карточка оплаты)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 41-paysheet -fixture -screen payments -paysheet
+      - name: Снимок 42-privacy (конфиденциальность)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 42-privacy -fixture -screen privacy
+      - name: Снимок 43-appearance (оформление)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 43-appearance -fixture -screen appearance
+      - name: Снимок 44-notifications (уведомления)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 44-notifications -fixture -screen notifications
+      - name: Снимок 45-clients (клиенты)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 45-clients -fixture -screen clients
+      - name: Снимок 46-templates (шаблоны)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 46-templates -fixture -screen templates
+      - name: Снимок 47-dark-summary (сводка, тёмная)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 47-dark-summary -fixture -screen summary -theme dark
+      - name: Снимок 48-dark-payments (оплаты, тёмная)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 48-dark-payments -fixture -screen payments -theme dark
+      - name: Снимок 49-dark-more (ещё, тёмная)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 49-dark-more -fixture -screen profile -theme dark
+      - name: Снимок 50-dark-chats (чаты, тёмная)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 50-dark-chats -fixture -theme dark
+      - name: Снимок 51-pm-new (новый способ оплаты)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 51-pm-new -fixture -screen billing -pmnew
+      - name: Снимок 52-invoice-nopm (счёт без реквизитов)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 52-invoice-nopm -fixture -screen payments -invoice -nopm
 
       # промо-кадры App Store не должны мешать загрузке в TestFlight: если зависнут, идём дальше
       - name: Снимки для App Store (6.9 дюйма)
