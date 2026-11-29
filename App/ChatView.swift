@@ -233,10 +233,24 @@ struct ChatView: View {
                 case .scheduled: ScheduledListSheet(convId: conv.id)
                 case .invoice: InvoiceSheet(convId: conv.id)
                 case .attach:
-                    AttachSheet(onPhoto: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showPhotos = true } },
-                                onFile: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showFiles = true } },
-                                onInvoice: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .invoice } },
-                                onTemplate: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .templates } })
+                    AttachGallerySheet(
+                        onSend: { parts, caption in
+                            sheet = nil
+                            guard let first = parts.first else { return }
+                            let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let text = caption.isEmpty ? typed : caption
+                            if caption.isEmpty { draft = "" }
+                            enqueue(PendingMedia(kind: first.video ? .video : .image, url: first.url, name: first.name, mime: first.mime, text: text,
+                                                 preview: first.preview, album: parts.count > 1 ? parts : []))
+                        },
+                        onSystemPicker: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showPhotos = true } },
+                        onFiles: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showFiles = true } },
+                        onScanned: { url in
+                            sheet = nil
+                            enqueue(PendingMedia(kind: .file, url: url, name: url.lastPathComponent, mime: "application/pdf"))
+                        },
+                        onInvoice: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .invoice } },
+                        onTemplate: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .templates } })
                         .id(conv.id)
                 }
             }
