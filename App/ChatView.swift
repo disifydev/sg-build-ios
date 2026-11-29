@@ -103,6 +103,11 @@ struct ChatView: View {
     /// когда нажали микрофон: короче 0,25 с — это тап (переключить голосовое/кружок), а не запись
     @State private var pressAt: Date?
     @State private var noMic = false
+    /// подсказка над микрофоном после короткого тапа (эталон: «Звук — удерживайте. Видео — нажмите»)
+    @State private var modeTip: String?
+    /// «вспышка» фронтальной камеры кружка: белый экран и полная яркость
+    @State private var noteFlash = false
+    @State private var savedBrightness: CGFloat?
     @State private var dragX: CGFloat = 0
     @State private var dragY: CGFloat = 0
     @State private var highlight: String?
@@ -685,7 +690,7 @@ struct ChatView: View {
         return VStack(spacing: 10) {
             if selectMode {
                 let picked = store.messages(conv.id).filter { selectedIds.contains($0.id) }
-                SelectionBar(count: picked.count,
+                MessageSelectionBar(count: picked.count,
                              canDelete: !picked.isEmpty && picked.allSatisfy { canUnsend($0, conv) },
                              onDelete: { Task { await deleteSelected(picked, conv) } },
                              onForward: { forwardMsgs = picked })
@@ -924,6 +929,14 @@ struct ChatView: View {
             }
             if recPhase == .recording {
                 lockHint.offset(x: 0, y: -62)
+            }
+            if let tip = modeTip, recPhase == .idle {
+                Text(tip).font(Typo.chat(13, .medium)).foregroundStyle(CPal.text)
+                    .padding(.horizontal, 12).frame(height: 32)
+                    .glassCapsule()
+                    .offset(y: -52)
+                    .transition(.scale(scale: 0.8, anchor: .bottomTrailing).combined(with: .opacity))
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -1179,10 +1192,10 @@ struct ChatView: View {
                 guard recPhase == .recording else { return }
                 dragX = min(0, v.translation.width)
                 dragY = min(0, v.translation.height)
-                if v.translation.width < -110 {
+                if v.translation.width < -104 {
                     if notePhase == .recording { cancelNote() } else { recorder.cancel(); haptic(.rigid) }
                     resetDrag()
-                } else if v.translation.height < -80 {
+                } else if v.translation.height < -52 {
                     if notePhase == .recording {
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { notePhase = .locked }
                         haptic(.medium)
@@ -1242,9 +1255,9 @@ struct ChatView: View {
             if canNote {
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { videoMode.toggle() }
                 haptic()
-                store.show(videoMode ? "Режим кружка: удерживай кнопку, чтобы записать" : "Режим голосового: удерживай, чтобы записать")
+                showModeTip(videoMode ? "Видео — удерживайте. Звук — нажмите" : "Звук — удерживайте. Видео — нажмите")
             } else {
-                store.show("Удерживай кнопку, чтобы записать голосовое")
+                showModeTip("Удерживайте, чтобы записать голосовое")
             }
             return
         }
@@ -1252,6 +1265,23 @@ struct ChatView: View {
             stopNote(.send)
         } else if recorder.phase == .recording {
             Task { await sendVoice() }
+        }
+    }
+
+    private func showModeTip(_ t: String) {
+        withAnimation(Springs.ios) { modeTip = t }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { if modeTip == t { withAnimation(Springs.ios) { modeTip = nil } } }
+    }
+
+    private func setNoteFlash(_ on: Bool) {
+        haptic()
+        withAnimation(.easeOut(duration: 0.2)) { noteFlash = on }
+        if on {
+            savedBrightness = UIScreen.main.brightness
+            UIScreen.main.brightness = 1
+        } else if let b = savedBrightness {
+            UIScreen.main.brightness = b
+            savedBrightness = nil
         }
     }
 
@@ -1329,44 +1359,54 @@ struct ChatView: View {
     @ViewBuilder private var noteOverlay: some View {
         if notePhase != .idle {
             ZStack(alignment: .bottom) {
-                // как в Telegram: чат за кружком размыт
-                Rectangle().fill(.ultraThinMaterial).overlay(Color.black.opacity(0.25)).ignoresSafeArea()
-                    .allowsHitTesting(notePhase != .recording)
-                VStack(spacing: 16) {
-                    noteCircle
-                    if notePhase == .locked {
-                        HStack(spacing: 22) {
-                            noteControl(icon: "arrow.triangle.2.circlepath.camera", label: "Сменить камеру") { haptic(); cam.switchCamera() }
+                // как в Telegram: чат за кружком размыт; «вспышка» — белый экран
+                Group {
+                    if noteFlash { Color.white } else { Rectangle().fill(.ultraThinMaterial).overlay(Color.black.opacity(0.25)) }
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(notePhase != .recording)
+                noteCircle
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .offset(y: -42)
+                    .transition(.scale(scale: 0.22, anchor: .bottomTrailing).combined(with: .opacity))
+                if notePhase == .recording || notePhase == .locked {
+                    HStack(spacing: 10) {
+                        noteControl(icon: "arrow.triangle.2.circlepath.camera", label: "Сменить камеру") { haptic(); cam.switchCamera() }
+                        noteControl(icon: noteFlash ? "bolt.fill" : "bolt.slash", label: noteFlash ? "Выключить вспышку" : "Вспышка",
+                                    tint: noteFlash ? Pal.ink : .white, fill: noteFlash ? .white : nil) { setNoteFlash(!noteFlash) }
+                        Spacer()
+                        if notePhase == .locked {
                             noteControl(icon: "stop.fill", label: "Стоп", tint: Pal.danger) { haptic(); stopNote(.preview) }
                         }
-                        .transition(.opacity.combined(with: .scale(scale: 0.8)))
-                    } else if notePhase == .recording {
-                        Text("Отпусти — отправится").font(Typo.body(13, .medium)).foregroundStyle(Pal.fg2)
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 84)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
-                .padding(.bottom, 118)
             }
-            .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .bottomTrailing)))
+            .transition(.opacity)
+            .onDisappear { if noteFlash { setNoteFlash(false) } }
             .accessibilityIdentifier("note-overlay")
         }
     }
 
+    /// Кружок 282: картинка камеры, внутри тонкое белое кольцо 60 секунд (дорожка 22 %), как в Telegram iOS 26.
     private var noteCircle: some View {
-        let side: CGFloat = 240
+        let side: CGFloat = 282
         return ZStack {
-            Circle().fill(Pal.fg.opacity(0.08))
+            Circle().fill(Color.black.opacity(0.3))
             noteCircleContent
                 .frame(width: side, height: side)
                 .clipShape(Circle())
-            Circle().stroke(Pal.fg.opacity(0.18), lineWidth: 4).padding(-7)
+            Circle().stroke(Color.white.opacity(0.22), lineWidth: 3.5).padding(9)
             TimelineView(.animation) { _ in
                 let progress: Double = min(1, (notePhase == .preview ? cam.elapsed : cam.liveElapsed) / CameraModel.maxDuration)
                 Circle()
                     .trim(from: 0, to: CGFloat(progress))
-                    .stroke(Pal.acc, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .stroke(Color.white, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
-            .padding(-7)
+            .padding(9)
         }
         .frame(width: side, height: side)
         .shadow(color: .black.opacity(0.35), radius: 18, y: 6)
@@ -1385,14 +1425,14 @@ struct ChatView: View {
         }
     }
 
-    private func noteControl(icon: String, label: String, tint: Color = .white, action: @escaping () -> Void) -> some View {
+    private func noteControl(icon: String, label: String, tint: Color = .white, fill: Color? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: 19, weight: .semibold)).foregroundStyle(tint)
-                .frame(width: 52, height: 52)
+            Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(tint)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(fill ?? Color(red: 24 / 255, green: 36 / 255, blue: 40 / 255).opacity(0.72)))
                 .contentShape(Circle())
         }
         .buttonStyle(PressStyle())
-        .glass(.light, in: Circle(), interactive: true)
         .accessibilityLabel(label)
     }
 

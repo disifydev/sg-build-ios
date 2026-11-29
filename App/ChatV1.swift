@@ -314,8 +314,8 @@ struct MessageMenuOverlay<Lifted: View>: View {
 
 // MARK: - выбор нескольких сообщений
 
-/// Нижняя панель режима выбора: «Удалить (N)» и «Переслать».
-struct SelectionBar: View {
+/// Нижняя панель выбора сообщений в чате: «Удалить (N)» и «Переслать».
+struct MessageSelectionBar: View {
     let count: Int
     let canDelete: Bool
     let onDelete: () -> Void
