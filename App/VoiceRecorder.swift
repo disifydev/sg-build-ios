@@ -30,14 +30,7 @@ final class VoiceRecorder {
     /// номер попытки: отпустили раньше, чем микрофон включился, — фоновый старт это увидит
     @ObservationIgnored private var attempt = 0
 
-    static let maxDuration: TimeInterval = 600
-    private static let queue = DispatchQueue(label: "sguardo.voice", qos: .userInteractive)
-    private static let settings: [String: Any] = [
-        AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-        AVSampleRateKey: 44_100,
-        AVNumberOfChannelsKey: 1,
-        AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
-    ]
+    static let maxDuration: TimeInterval = VoiceIO.maxDuration
 
     var isActive: Bool { phase != .idle }
 
@@ -47,20 +40,16 @@ final class VoiceRecorder {
         return elapsed
     }
 
-    private static func newURL() -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("voice-\(String(UUID().uuidString.prefix(8))).m4a")
-    }
-
     /// Заранее (при открытии чата): категория звука и готовый файл записи. Микрофон не включаем — музыка у человека не прерывается.
     func prewarm() {
         guard AVAudioApplication.shared.recordPermission == .granted, prepared == nil, phase == .idle else { return }
-        Self.queue.async {
+        VoiceIO.queue.async {
             try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
-            let url = Self.newURL()
-            guard let r = try? AVAudioRecorder(url: url, settings: Self.settings) else { return }
+            let url = VoiceIO.newURL()
+            guard let r = try? AVAudioRecorder(url: url, settings: VoiceIO.settings) else { return }
             r.isMeteringEnabled = true
             r.prepareToRecord()
-            DispatchQueue.main.async {
+            Task { @MainActor in
                 if self.prepared == nil { self.prepared = (r, url) } else { r.deleteRecording() }
             }
         }
@@ -69,9 +58,9 @@ final class VoiceRecorder {
     /// Чат закрыт: убрать заготовку и отпустить звук.
     func teardown() {
         if phase != .idle { cancel() }
-        if let (r, _) = prepared { r.deleteRecording() }
+        if let r = prepared?.0 { r.deleteRecording() }
         prepared = nil
-        Self.queue.async { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        VoiceIO.queue.async { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
     }
 
     /// Нажали микрофон: интерфейс записи сразу, звук включается в фоне. false — нет доступа.
@@ -97,7 +86,7 @@ final class VoiceRecorder {
         let ready = prepared
         prepared = nil
         let ok: Bool = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
-            Self.queue.async {
+            VoiceIO.queue.async {
                 do {
                     let s = AVAudioSession.sharedInstance()
                     if s.category != .playAndRecord {
@@ -106,15 +95,16 @@ final class VoiceRecorder {
                     try s.setActive(true)
                     var pair = ready
                     if pair == nil {
-                        let url = Self.newURL()
-                        let r = try AVAudioRecorder(url: url, settings: Self.settings)
+                        let url = VoiceIO.newURL()
+                        let r = try AVAudioRecorder(url: url, settings: VoiceIO.settings)
                         r.isMeteringEnabled = true
                         pair = (r, url)
                     }
-                    guard let (r, url) = pair else { c.resume(returning: false); return }
+                    guard let got = pair else { c.resume(returning: false); return }
+                    let r = got.0, url = got.1
                     // первый record() после запуска иногда возвращает false — вторая попытка проходит
-                    let started = r.record(forDuration: Self.maxDuration) || r.record(forDuration: Self.maxDuration)
-                    DispatchQueue.main.async {
+                    let started = r.record(forDuration: VoiceIO.maxDuration) || r.record(forDuration: VoiceIO.maxDuration)
+                    Task { @MainActor in
                         if started && self.attempt == my && self.phase != .idle {
                             self.recorder = r
                             self.fileURL = url
@@ -157,7 +147,7 @@ final class VoiceRecorder {
         recorder = nil
         stopTimer()
         phase = .preview
-        Self.queue.async { try? AVAudioSession.sharedInstance().setCategory(.playback) }
+        VoiceIO.queue.async { try? AVAudioSession.sharedInstance().setCategory(.playback) }
     }
 
     /// Закончить запись и отдать файл (nil — слишком короткая или нет файла).
@@ -201,7 +191,7 @@ final class VoiceRecorder {
 
     /// После записи: отпустить микрофон в фоне (музыка вернётся) и сразу приготовить следующий файл.
     private func afterUse() {
-        Self.queue.async { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        VoiceIO.queue.async { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
         prewarm()
     }
 
@@ -260,6 +250,21 @@ final class VoiceRecorder {
                 stopTimer()
             }
         }
+    }
+}
+
+/// Всё, что нужно записи вне главного потока: очередь, настройки файла, новый путь.
+enum VoiceIO {
+    static let maxDuration: TimeInterval = 600
+    static let queue = DispatchQueue(label: "sguardo.voice", qos: .userInteractive)
+    static let settings: [String: Any] = [
+        AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+        AVSampleRateKey: 44_100,
+        AVNumberOfChannelsKey: 1,
+        AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
+    ]
+    static func newURL() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("voice-\(String(UUID().uuidString.prefix(8))).m4a")
     }
 }
 
