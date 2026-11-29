@@ -142,3 +142,33 @@ struct ScheduledListSheet: View {
         .task { await store.loadScheduled(convId) }
     }
 }
+
+/// «печатает» под именем в шапке, как в Telegram: слово акцентом и три точки, бегущие волной.
+struct HeaderTyping: View {
+    let kind: String
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if kind == "recording" {
+                Image(systemName: "mic.fill").font(.system(size: 9, weight: .semibold))
+            }
+            Text(kind == "recording" ? "записывает голосовое" : "печатает")
+                .font(Typo.body(11, .medium))
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
+                let t = ctx.date.timeIntervalSinceReferenceDate
+                HStack(spacing: 2) {
+                    ForEach(0..<3, id: \.self) { i in
+                        let phase = (sin((t * 2 * .pi / 1.1) - Double(i) * 0.9) + 1) / 2
+                        Circle().frame(width: 3, height: 3).opacity(0.3 + 0.7 * phase)
+                    }
+                }
+                .padding(.top, 3)
+            }
+            .frame(width: 15)
+        }
+        .foregroundStyle(Pal.acc)
+        .lineLimit(1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(kind == "recording" ? "Клиент записывает голосовое" : "Клиент печатает")
+    }
+}

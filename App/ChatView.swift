@@ -312,9 +312,6 @@ struct ChatView: View {
                         PendingMediaBubble(item: p, onRetry: { Task { await upload(p) } }, onDrop: { dropPending(p) })
                             .id("pending-media-" + p.id)
                     }
-                    if let t = store.typing[conv.id], Date().timeIntervalSince(t.at) < 5 {
-                        TypingDots().frame(maxWidth: .infinity, alignment: .leading).id("typing")
-                    }
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .padding(.horizontal, 12)
@@ -391,12 +388,15 @@ struct ChatView: View {
         return VStack(spacing: 10) {
             HStack(spacing: 10) {
                 backButton(conv)
+                Spacer(minLength: 0)
                 Button { store.open(.client(contact.id)) } label: {
                     VStack(spacing: 1) {
                         Text(store.name(contact)).font(Typo.body(15, .semibold)).foregroundStyle(Pal.fg).lineLimit(1)
                         HStack(spacing: 4) {
                             NetLogo(net: conv.network, size: 13)
-                            if let st = store.statusLine(conv.id) {
+                            if let t = store.typing[conv.id], Date().timeIntervalSince(t.at) < 5 {
+                                HeaderTyping(kind: t.kind).transition(.opacity)
+                            } else if let st = store.statusLine(conv.id) {
                                 Text(st).font(Typo.body(11, .medium)).foregroundStyle(Pal.acc).lineLimit(1)
                                     .transition(.opacity)
                             } else {
@@ -408,8 +408,11 @@ struct ChatView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .frame(maxWidth: .infinity).frame(height: 44)
+                    .animation(.easeInOut(duration: 0.2), value: store.typing[conv.id])
+                    // капсула по размеру имени, по центру, как в Telegram iOS
+                    .padding(.horizontal, 18)
+                    .frame(minWidth: 120, maxWidth: 250).frame(height: 44)
+                    .fixedSize(horizontal: true, vertical: false)
                     .contentShape(Capsule())
                 }
                 .buttonStyle(PressStyle())
@@ -421,6 +424,7 @@ struct ChatView: View {
                         Button(role: .destructive) { undoPromise(contact.id, promised) } label: { Label("Снять «Ждём оплату»", systemImage: "xmark.circle") }
                     }
                 }
+                Spacer(minLength: 0)
                 Button { store.open(.client(contact.id)) } label: {
                     Avatar(name: contact.name, hue: contact.displayHue, url: contact.avatar, size: 44)
                 }
