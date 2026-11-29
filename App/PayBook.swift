@@ -163,6 +163,7 @@ final class PayBook {
     var defaultMethod: PayMethod? { methods.first { $0.isDefault } ?? methods.first }
     func method(_ id: String?) -> PayMethod? { id.flatMap { i in methods.first { $0.id == i } } }
 
+    @MainActor
     func extra(_ productId: String) -> ServiceExtra {
         if let p = store?.state.products.first(where: { $0.id == productId }),
            p.priceFrom != nil || p.sessions != nil || p.methodId != nil || p.description != nil {
@@ -199,6 +200,7 @@ final class PayBook {
     }
 
     /// Загрузить реквизиты с сервера. Если на сервере пусто, а на телефоне есть — перенести их на сервер один раз.
+    @MainActor
     func sync(_ store: Store) async {
         self.store = store
         guard !demo, !store.fixture else { return }
