@@ -4,7 +4,8 @@ import SwiftUI
 /// полоса «Все · Непрочитанные · Ждут ответа · папки», у репетиторов — полоса классов.
 struct ChatsView: View {
     @Environment(Store.self) private var store
-    @State private var net = "all"
+    /// фильтр: all, сеть (telegram) или один аккаунт «ch:<id>» — когда у сети несколько аккаунтов (два Telegram). Запоминается.
+    @AppStorage("chatsNet") private var net = "all"
     @State private var q = ""
     @State private var folderSheetFor: String?
     @State private var showArchive = false
@@ -21,7 +22,7 @@ struct ChatsView: View {
         if store.chatFolder != "all" && contact?.folderId != store.chatFolder { return false }
         if quick == "unread" && c.unread == 0 { return false }
         if quick == "waiting" && c.last?.isOut != false { return false }
-        if net != "all" && c.network != net { return false }
+        if !netMatches(c) { return false }
         if store.tutorOn && !store.matchesCollection(contact) { return false }
         if query.isEmpty { return true }
         var parts: [String] = [store.name(contact), contact?.name ?? "", contact?.handle ?? "", contact?.phone ?? ""]
@@ -67,6 +68,34 @@ struct ChatsView: View {
         var seen: [String] = []
         for c in store.state.conversations where !seen.contains(c.network) { seen.append(c.network) }
         return seen
+    }
+
+    /// Аккаунты сети, по которым есть чаты (у Ксении два Telegram) — в меню их можно выбрать по отдельности.
+    private func accounts(_ network: String) -> [Channel] {
+        let used = Set(store.state.conversations.filter { $0.network == network }.compactMap(\.channelId))
+        return store.state.channels.filter { used.contains($0.id) }
+    }
+
+    private func netMatches(_ c: Conversation) -> Bool {
+        if net == "all" { return true }
+        if net.hasPrefix("ch:") {
+            let id = String(net.dropFirst(3))
+            // аккаунт отключили — запомненный фильтр не должен прятать все чаты
+            if !store.state.channels.contains(where: { $0.id == id }) { return true }
+            return c.channelId == id
+        }
+        return c.network == net
+    }
+
+    /// Сеть выбранного фильтра (для логотипа) и подпись: «Все», «Telegram» или имя аккаунта.
+    private var netNetwork: String {
+        if net.hasPrefix("ch:") { let id = String(net.dropFirst(3)); return store.state.channels.first { $0.id == id }?.type ?? "telegram" }
+        return net
+    }
+    private var netTitle: String {
+        if net == "all" { return "Все" }
+        if net.hasPrefix("ch:") { let id = String(net.dropFirst(3)); return store.state.channels.first { $0.id == id }?.name ?? "Аккаунт" }
+        return NetInfo.of(net).name
     }
 
     var body: some View {
@@ -151,10 +180,25 @@ struct ChatsView: View {
                 .accessibilityIdentifier("chats-edit")
                 Spacer()
                 Menu {
-                    Button { net = "all" } label: { Label("Все сети", systemImage: net == "all" ? "checkmark" : "circle.grid.2x2") }
+                    Button { haptic(); net = "all" } label: { Label("Все сети", systemImage: net == "all" ? "checkmark" : "circle.grid.2x2") }
                     ForEach(nets, id: \.self) { n in
-                        Button { net = n } label: {
-                            if net == n { Label(NetInfo.of(n).name, systemImage: "checkmark") } else { Text(NetInfo.of(n).name) }
+                        let accs = accounts(n)
+                        if accs.count > 1 {
+                            // несколько аккаунтов одной сети: «все аккаунты» и каждый отдельно — переключение как в Telegram
+                            Section(NetInfo.of(n).name) {
+                                Button { haptic(); net = n } label: {
+                                    if net == n { Label("Все аккаунты", systemImage: "checkmark") } else { Text("Все аккаунты") }
+                                }
+                                ForEach(accs) { ch in
+                                    Button { haptic(); net = "ch:" + ch.id } label: {
+                                        if net == "ch:" + ch.id { Label(ch.name, systemImage: "checkmark") } else { Text(ch.name) }
+                                    }
+                                }
+                            }
+                        } else {
+                            Button { haptic(); net = n } label: {
+                                if net == n { Label(NetInfo.of(n).name, systemImage: "checkmark") } else { Text(NetInfo.of(n).name) }
+                            }
                         }
                     }
                 } label: {
@@ -165,9 +209,9 @@ struct ChatsView: View {
                                 Circle().fill(Color(hex: 0x25D366)).frame(width: 12, height: 12)
                             }
                         } else {
-                            NetLogo(net: net, size: 16)
+                            NetLogo(net: netNetwork, size: 16)
                         }
-                        Text(net == "all" ? "Все" : NetInfo.of(net).name).font(Typo.body(17)).foregroundStyle(Pal.fg).lineLimit(1)
+                        Text(netTitle).font(Typo.body(17)).foregroundStyle(Pal.fg).lineLimit(1)
                     }
                     .padding(.horizontal, 14).frame(height: 44)
                     .contentShape(Capsule())
@@ -223,7 +267,7 @@ struct ChatsView: View {
     // MARK: полосы фильтров
 
     private var folderStrip: some View {
-        let base: [Conversation] = store.state.conversations.filter { !$0.isArchived && (net == "all" || $0.network == net) }
+        let base: [Conversation] = store.state.conversations.filter { !$0.isArchived && netMatches($0) }
         let unread: Int = base.filter { $0.unread > 0 }.count
         let waiting: Int = base.filter { $0.last?.isOut == false }.count
         return ScrollViewReader { proxy in
