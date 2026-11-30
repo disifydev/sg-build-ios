@@ -92,7 +92,9 @@ struct ClientView: View {
     /// Профиль клиента от ИИ: кто пишет, класс, занятия, сводка; неуверенные догадки — «проверьте».
     @ViewBuilder private func aiBlock(_ c: Contact) -> some View {
         if let p = store.aiProfiles[c.id] {
-            let rows: [(String, AIField?)] = [("Кто пишет", p.role), ("Класс", p.grade), ("Занятия", p.lessonType), ("Группа", p.groupName)]
+            let rows: [(String, AIField?)] = store.tutorOn
+                ? [("Кто пишет", p.role), ("Класс", p.grade), ("Занятия", p.lessonType), ("Группа", p.groupName)]
+                : [("Кто пишет", p.role), ("Занятия", p.lessonType)]
             let shown = rows.filter { !($0.1?.value ?? "").isEmpty }
             if !shown.isEmpty || !(p.summary ?? "").isEmpty {
                 Cap("Профиль от ИИ")
@@ -227,6 +229,8 @@ struct ClientView: View {
                     }
                     .padding(.top, 18)
 
+                    // классы и группы — только с включёнными функциями репетитора
+                    if store.tutorOn {
                     Cap("Класс и группа")
                     VStack(alignment: .leading, spacing: 10) {
                         FlowLayout(spacing: 8) {
@@ -263,6 +267,7 @@ struct ClientView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .glassRect(24)
                     .animation(.spring(response: 0.3, dampingFraction: 0.85), value: newCollection)
+                    }
 
                     Cap("Статистика")
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
