@@ -1806,6 +1806,12 @@ struct Bubble: View {
     /// ширина медиа внутри пузыря (пузырь 268 минус поля 2,5)
     static let mediaWidth: CGFloat = 263
 
+    /// «Перевод» совпадает с оригиналом (сообщение уже на русском) — не показываем.
+    static func sameText(_ a: String, _ b: String) -> Bool {
+        let norm: (String) -> String = { s in String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }) }
+        return norm(a) == norm(b)
+    }
+
     var body: some View {
         let out = message.isOut
         let atts: [Attachment] = message.attachments ?? []
@@ -2020,7 +2026,7 @@ struct Bubble: View {
                     .lineSpacing(2.5)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                if let tr = message.translation, !tr.text.isEmpty {
+                if let tr = message.translation, !tr.text.isEmpty, !Self.sameText(tr.text, message.text) {
                     VStack(alignment: .leading, spacing: 5) {
                         Rectangle().fill(CPal.separator).frame(height: 0.75)
                         (Text(Image(systemName: "character.bubble")).foregroundColor(Pal.acc) + Text("  " + (out ? "вы написали: " : "") + tr.text))
