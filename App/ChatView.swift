@@ -275,6 +275,11 @@ struct ChatView: View {
         .onChange(of: cam.outputURL) { _, url in
             if let url { noteRecorded(url) }
         }
+        .onChange(of: cam.emptyStops) { _, _ in
+            // отпустили раньше, чем камера дала первый кадр — файла нет, просто закрываем
+            noteFinish = nil
+            if notePhase != .idle && notePhase != .preview { closeNote() }
+        }
         .onChange(of: cam.problem) { _, p in
             if let p, notePhase != .idle {
                 store.show(p, ok: false)
@@ -1314,8 +1319,9 @@ struct ChatView: View {
         noteFinish = nil
         withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) { notePhase = .recording }
         if store.fixture { return }
-        // запись начнётся, когда камера включится (onChange cam.ready)
+        // запись идёт с момента касания: камера включается параллельно, файл начнётся с первого кадра
         cam.prepare()
+        cam.record()
     }
 
     /// Остановить запись: отправить, показать для прослушивания или выбросить.
@@ -1326,7 +1332,7 @@ struct ChatView: View {
             closeNote()
             return
         }
-        let tooShort: Bool = !cam.recording || (finish == .send && cam.liveElapsed < 0.8)
+        let tooShort: Bool = !cam.recording || (finish == .send && cam.liveElapsed < 0.5)
         if tooShort {
             if finish != .discard { store.show("Слишком коротко — держи кнопку дольше", ok: false) }
             noteFinish = .discard

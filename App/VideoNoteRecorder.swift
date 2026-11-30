@@ -2,24 +2,39 @@ import SwiftUI
 import AVFoundation
 import AVKit
 
-/// Камера для «кружка» Telegram: фронтальная, VGA (60 с ≈ 25 МБ, укладываемся в предел 50 МБ).
+/// Камера для «кружка» Telegram: фронтальная, VGA. Запись — AVAssetWriter из потока кадров, поэтому камеру можно
+/// перевернуть прямо во время записи (как в Telegram), а запись идёт с момента касания, не дожидаясь «готовности».
 /// Сервер обрезает видео в квадрат 384 px и отправляет в Telegram как video note.
-final class CameraModel: NSObject, ObservableObject, AVCaptureFileOutputRecordingDelegate {
+final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
     @Published var ready = false
     @Published var recording = false
     /// длительность готового кружка; во время записи — `liveElapsed` (не публикуется, чтобы экран чата не перерисовывался)
     var elapsed: TimeInterval = 0
     @Published var outputURL: URL?
     @Published var problem: String?
+    /// запись остановили раньше первого кадра — файла не будет
+    @Published var emptyStops = 0
 
     let session = AVCaptureSession()
-    private let output = AVCaptureMovieFileOutput()
+    private let videoOut = AVCaptureVideoDataOutput()
+    private let audioOut = AVCaptureAudioDataOutput()
     private let queue = DispatchQueue(label: "sguardo.camera")
+    private let dataQueue = DispatchQueue(label: "sguardo.camera.data")
     private var startedAt: Date?
     private var configured = false
+    private var front = true
     static let maxDuration: Double = 60
 
-    /// Время записи прямо сейчас.
+    // состояние записи — только на dataQueue
+    private var writer: AVAssetWriter?
+    private var vIn: AVAssetWriterInput?
+    private var aIn: AVAssetWriterInput?
+    private var wantWrite = false
+    private var sessionStart: CMTime?
+    private var fileURL: URL?
+    private var hasAudio = false
+
+    /// Время записи прямо сейчас (с момента касания).
     var liveElapsed: TimeInterval {
         guard recording, let s = startedAt else { return elapsed }
         return min(Self.maxDuration, Date().timeIntervalSince(s))
@@ -33,6 +48,14 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureFileOutputRecordin
     }
 
     func prepare() {
+        // доступ уже есть — включаем камеру сразу, без ожидания системных вопросов
+        let vs = AVCaptureDevice.authorizationStatus(for: .video)
+        let asr = AVCaptureDevice.authorizationStatus(for: .audio)
+        if vs == .authorized, asr != .notDetermined {
+            let audio = asr == .authorized
+            queue.async { self.configure(audio: audio, run: true) }
+            return
+        }
         Task { @MainActor in
             let video: Bool = await AVCaptureDevice.requestAccess(for: .video)
             let audio: Bool = await AVCaptureDevice.requestAccess(for: .audio)
@@ -61,34 +84,83 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureFileOutputRecordin
             return
         }
         session.addInput(input)
+        front = true
+        var micOK = false
         if audio, let mic = AVCaptureDevice.default(for: .audio), let micInput = try? AVCaptureDeviceInput(device: mic), session.canAddInput(micInput) {
             session.addInput(micInput)
+            micOK = true
         }
-        if session.canAddOutput(output) { session.addOutput(output) }
-        output.maxRecordedDuration = CMTime(seconds: Self.maxDuration, preferredTimescale: 600)
-        if let c = output.connection(with: .video) {
-            if c.isVideoMirroringSupported { c.automaticallyAdjustsVideoMirroring = false; c.isVideoMirrored = true }
-            if c.isVideoRotationAngleSupported(90) { c.videoRotationAngle = 90 }
+        videoOut.alwaysDiscardsLateVideoFrames = true
+        videoOut.setSampleBufferDelegate(self, queue: dataQueue)
+        if session.canAddOutput(videoOut) { session.addOutput(videoOut) }
+        if micOK {
+            audioOut.setSampleBufferDelegate(self, queue: dataQueue)
+            if session.canAddOutput(audioOut) { session.addOutput(audioOut) } else { micOK = false }
         }
+        let withAudio = micOK
+        dataQueue.async { self.hasAudio = withAudio }
+        orientVideo()
         session.commitConfiguration()
         guard run else { return }
         session.startRunning()
         DispatchQueue.main.async { self.ready = self.session.isRunning }
     }
 
+    /// Портрет и зеркало у фронтальной — заново после каждой смены камеры (соединение пересоздаётся).
+    private func orientVideo() {
+        guard let c = videoOut.connection(with: .video) else { return }
+        if c.isVideoRotationAngleSupported(90) { c.videoRotationAngle = 90 }
+        if c.isVideoMirroringSupported { c.automaticallyAdjustsVideoMirroring = false; c.isVideoMirrored = front }
+    }
+
+    /// Начать запись сейчас: файл пойдёт с первого кадра камеры (если она ещё включается — чуть позже).
     func record() {
-        guard ready, !recording else { return }
+        guard !recording else { return }
         outputURL = nil
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("note-\(String(UUID().uuidString.prefix(8))).mov")
-        queue.async { self.output.startRecording(to: url, recordingDelegate: self) }
         recording = true
         elapsed = 0
         startedAt = Date()
+        dataQueue.async {
+            self.fileURL = url
+            self.writer = nil
+            self.vIn = nil
+            self.aIn = nil
+            self.sessionStart = nil
+            self.wantWrite = true
+        }
     }
 
     func stop() {
         guard recording else { return }
-        queue.async { self.output.stopRecording() }
+        dataQueue.async { self.finish() }
+    }
+
+    /// dataQueue: закрыть файл и отдать его (или сообщить, что кадров не было).
+    private func finish() {
+        guard wantWrite else { return }
+        wantWrite = false
+        guard let w = writer, w.status == .writing else {
+            writer?.cancelWriting()
+            writer = nil
+            DispatchQueue.main.async {
+                self.recording = false
+                self.elapsed = 0
+                self.emptyStops += 1
+            }
+            return
+        }
+        vIn?.markAsFinished()
+        aIn?.markAsFinished()
+        let url = fileURL
+        writer = nil
+        w.finishWriting {
+            DispatchQueue.main.async {
+                if let s = self.startedAt { self.elapsed = min(Self.maxDuration, Date().timeIntervalSince(s)) }
+                self.recording = false
+                if w.status == .completed, let url { self.outputURL = url } else { self.problem = "Запись не получилась, попробуй ещё раз" }
+            }
+        }
     }
 
     func reset() {
@@ -97,7 +169,7 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureFileOutputRecordin
         elapsed = 0
     }
 
-    /// Фронтальная ↔ основная камера (можно и во время записи).
+    /// Фронтальная ↔ основная камера — прямо во время записи, файл не прерывается.
     func switchCamera() {
         queue.async {
             let inputs: [AVCaptureDeviceInput] = self.session.inputs.compactMap { $0 as? AVCaptureDeviceInput }
@@ -107,35 +179,66 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureFileOutputRecordin
                   let input = try? AVCaptureDeviceInput(device: device) else { return }
             self.session.beginConfiguration()
             self.session.removeInput(current)
-            if self.session.canAddInput(input) { self.session.addInput(input) } else { self.session.addInput(current) }
-            if let c = self.output.connection(with: .video) {
-                if c.isVideoMirroringSupported { c.automaticallyAdjustsVideoMirroring = false; c.isVideoMirrored = pos == .front }
-                if c.isVideoRotationAngleSupported(90) { c.videoRotationAngle = 90 }
+            if self.session.canAddInput(input) {
+                self.session.addInput(input)
+                self.front = pos == .front
+            } else {
+                self.session.addInput(current)
             }
+            self.orientVideo()
             self.session.commitConfiguration()
         }
     }
 
     func shutdown() {
         ready = false
-        queue.async {
-            if self.output.isRecording { self.output.stopRecording() }
-            self.session.stopRunning()
-        }
+        dataQueue.async { if self.wantWrite { self.finish() } }
+        queue.async { self.session.stopRunning() }
     }
 
-    func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL, from connections: [AVCaptureConnection], error: Error?) {
-        // предел 60 с тоже приходит «ошибкой», но файл при этом записан целиком
-        let ns = error as NSError?
-        let finished: Bool = error == nil || (ns?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool) == true
-        DispatchQueue.main.async {
-            if let s = self.startedAt { self.elapsed = min(Self.maxDuration, Date().timeIntervalSince(s)) }
-            self.recording = false
-            if finished {
-                self.outputURL = outputFileURL
-            } else {
-                self.problem = "Запись не получилась, попробуй ещё раз"
+    // MARK: кадры и звук (dataQueue)
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard wantWrite, let url = fileURL else { return }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sb)
+        let isVideo = output === videoOut
+        if writer == nil {
+            // файл открываем по первому кадру: размер берём из него (портрет 480×640)
+            guard isVideo, let fmt = CMSampleBufferGetFormatDescription(sb) else { return }
+            let dims = CMVideoFormatDescriptionGetDimensions(fmt)
+            guard let w = try? AVAssetWriter(outputURL: url, fileType: .mov) else { return }
+            let v = AVAssetWriterInput(mediaType: .video, outputSettings: [
+                AVVideoCodecKey: AVVideoCodecType.h264,
+                AVVideoWidthKey: Int(dims.width),
+                AVVideoHeightKey: Int(dims.height),
+                AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 1_400_000],
+            ])
+            v.expectsMediaDataInRealTime = true
+            if w.canAdd(v) { w.add(v) }
+            var a: AVAssetWriterInput?
+            if hasAudio {
+                let ai = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                    AVFormatIDKey: kAudioFormatMPEG4AAC, AVNumberOfChannelsKey: 1, AVSampleRateKey: 44_100, AVEncoderBitRateKey: 64_000,
+                ])
+                ai.expectsMediaDataInRealTime = true
+                if w.canAdd(ai) { w.add(ai); a = ai }
             }
+            guard w.startWriting() else { return }
+            w.startSession(atSourceTime: pts)
+            writer = w
+            vIn = v
+            aIn = a
+            sessionStart = pts
+        }
+        guard let w = writer, w.status == .writing, let start = sessionStart else { return }
+        if CMTimeGetSeconds(CMTimeSubtract(pts, start)) >= Self.maxDuration {
+            finish()
+            return
+        }
+        if isVideo {
+            if let v = vIn, v.isReadyForMoreMediaData { v.append(sb) }
+        } else if let a = aIn, a.isReadyForMoreMediaData, CMTimeCompare(pts, start) >= 0 {
+            a.append(sb)
         }
     }
 }
