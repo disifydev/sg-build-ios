@@ -32,37 +32,96 @@ enum MediaPrep {
         return UIImage(cgImage: cg)
     }
 
-    /// Видео: пережать в 720p mp4. progress 0…1. nil — не вышло (тогда уйдёт как есть).
+    /// Предел сервера для загрузки потоком (150 МБ) с запасом: видео ужимаем, чтобы влезло.
+    static let maxUpload = 150 * 1024 * 1024
+    /// Сколько бит может занять пережатое видео (140 МБ — запас до предела).
+    static let budgetBits = 140.0 * 1024 * 1024 * 8
+
+    /// Уже пережатые видео: исходник → готовый mp4. «Повторить» не жмёт заново и не теряет файл.
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var prepared: [URL: URL] = [:]
+
+    /// Пережатый файл больше не нужен (отправлено или удалено из ленты).
+    static func discard(_ source: URL) {
+        lock.lock(); let out = prepared.removeValue(forKey: source); lock.unlock()
+        if let out { try? FileManager.default.removeItem(at: out) }
+    }
+
+    static func size(_ url: URL) -> Int { (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0 }
+
+    /// Видео как в Telegram: 720p и ~2,5 Мбит/с; длинное — битрейт и размер кадра меньше, чтобы файл влез в 150 МБ
+    /// (1 минута ≈ 19 МБ вместо 40–60 у системного 720p — грузится в 2–3 раза быстрее). progress 0…1.
+    /// nil — не вышло (тогда уйдёт как есть). Исходник не трогаем: он нужен для «Повторить».
     static func video(_ url: URL, progress: @escaping @MainActor (Double) -> Void) async -> URL? {
+        lock.lock(); let cached = prepared[url]; lock.unlock()
+        if let cached, FileManager.default.fileExists(atPath: cached.path) { await progress(1); return cached }
         let asset = AVURLAsset(url: url)
-        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1280x720) else { return nil }
-        let out = FileManager.default.temporaryDirectory.appendingPathComponent("send-\(String(UUID().uuidString.prefix(8))).mp4")
-        export.outputURL = out
-        export.outputFileType = .mp4
-        export.shouldOptimizeForNetworkUse = true
-        let watcher = Task { @MainActor in
-            while !Task.isCancelled {
-                progress(Double(export.progress))
-                try? await Task.sleep(nanoseconds: 100_000_000)
+        let seconds = ((try? await asset.load(.duration))?.seconds).flatMap { $0.isFinite ? $0 : nil } ?? 0
+        // свернули приложение посреди сжатия — iOS прерывает кодирование; ждём возвращения и жмём заново (до 3 раз)
+        for _ in 0..<3 {
+            if Task.isCancelled { return nil }
+            let out = FileManager.default.temporaryDirectory.appendingPathComponent("send-\(String(UUID().uuidString.prefix(8))).mp4")
+            var done = false
+            do {
+                try await Transcoder(asset: asset, seconds: seconds).run(to: out, progress: progress)
+                done = true
+            } catch {
+                try? FileManager.default.removeItem(at: out)
+                if Task.isCancelled { return nil }
+                // свой кодировщик не справился (редкий формат) — системный пресет по лесенке размеров
+                if await isActive(), await exportLadder(asset, seconds: seconds, to: out, progress: progress) { done = true }
             }
-        }
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-                export.exportAsynchronously { c.resume() }
+            if done {
+                let a = size(url), b = size(out)
+                // сжатое оказалось больше исходника (уже маленькое видео) — шлём исходник
+                if a > 0, b >= a, a <= maxUpload { try? FileManager.default.removeItem(at: out); return nil }
+                lock.lock(); prepared[url] = out; lock.unlock()
+                return out
             }
-        } onCancel: {
-            export.cancelExport()
+            if await isActive() { return nil }
+            await waitActive()
         }
-        watcher.cancel()
-        guard export.status == .completed else {
+        return nil
+    }
+
+    @MainActor private static func isActive() -> Bool { UIApplication.shared.applicationState == .active }
+
+    private static func waitActive() async {
+        if await isActive() { return }
+        for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification) { return }
+    }
+
+    /// Запасной путь: системный пресет, по лесенке 720p → 540p → 480p → средний, пока файл не влезет в предел.
+    private static func exportLadder(_ asset: AVURLAsset, seconds: Double, to out: URL, progress: @escaping @MainActor (Double) -> Void) async -> Bool {
+        var presets = [AVAssetExportPreset1280x720, AVAssetExportPreset960x540, AVAssetExportPreset640x480, AVAssetExportPresetMediumQuality]
+        // ~6 Мбит/с у 720p: длинное видео сразу начинаем с пресета поменьше
+        if seconds > 180 { presets.removeFirst() }
+        if seconds > 360 { presets.removeFirst() }
+        for preset in presets {
             try? FileManager.default.removeItem(at: out)
-            return nil
+            guard let export = AVAssetExportSession(asset: asset, presetName: preset) else { continue }
+            export.outputURL = out
+            export.outputFileType = .mp4
+            export.shouldOptimizeForNetworkUse = true
+            let watcher = Task { @MainActor in
+                while !Task.isCancelled {
+                    progress(Double(export.progress))
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                }
+            }
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                    export.exportAsynchronously { c.resume() }
+                }
+            } onCancel: {
+                export.cancelExport()
+            }
+            watcher.cancel()
+            guard export.status == .completed else { try? FileManager.default.removeItem(at: out); return false }
+            if size(out) <= maxUpload { return true }
         }
-        // сжатое оказалось больше исходника (уже маленькое видео) — шлём исходник
-        let a = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-        let b = (try? FileManager.default.attributesOfItem(atPath: out.path)[.size] as? Int) ?? 0
-        if a > 0, b >= a { try? FileManager.default.removeItem(at: out); return nil }
-        return out
+        try? FileManager.default.removeItem(at: out)
+        return false
     }
 
     /// Кадр видео для заглушки.
@@ -72,6 +131,163 @@ enum MediaPrep {
         gen.maximumSize = CGSize(width: maxPixel, height: maxPixel)
         guard let cg = try? await gen.image(at: CMTime(seconds: 0.05, preferredTimescale: 600)).image else { return nil }
         return UIImage(cgImage: cg)
+    }
+}
+
+/// Пережатие видео в H.264 с заданным битрейтом (AVAssetReader → AVAssetWriter), как делает Telegram.
+/// Поворот и уменьшение кадра — видеокомпозицией; HDR с iPhone приводится к обычному Rec.709, цвета у получателя не выцветают.
+struct Transcoder {
+    let asset: AVURLAsset
+    let seconds: Double
+
+    struct Failed: Error {}
+    /// Общие флаги для обработчиков на очереди кодирования.
+    private final class Box: @unchecked Sendable { var finished = false; var lastReport = -1.0 }
+
+    func run(to out: URL, progress: @escaping @MainActor (Double) -> Void) async throws {
+        guard let video = try await asset.loadTracks(withMediaType: .video).first else { throw Failed() }
+        let audio = try await asset.loadTracks(withMediaType: .audio).first
+        let natural = try await video.load(.naturalSize)
+        let transform = try await video.load(.preferredTransform)
+        let fps = try await video.load(.nominalFrameRate)
+        let duration = try await asset.load(.duration)
+
+        // кадр после поворота
+        let rect = CGRect(origin: .zero, size: natural).applying(transform)
+        let shown = CGSize(width: abs(rect.width), height: abs(rect.height))
+        guard shown.width >= 2, shown.height >= 2, duration.seconds > 0 else { throw Failed() }
+
+        // битрейт под длину: 2,5 Мбит/с, а длинному видео — сколько влезает в 140 МБ; при малом битрейте и кадр меньше
+        let audioBits = audio == nil ? 0.0 : 128_000.0
+        var vbr = min(2_500_000, MediaPrep.budgetBits / max(seconds, duration.seconds, 1) - audioBits)
+        var side: CGFloat = 1280
+        if vbr < 1_100_000 { side = 854 }
+        if vbr < 550_000 { side = 640 }
+        vbr = max(vbr, 300_000)
+        let scale = min(1, side / max(shown.width, shown.height))
+        let w = max(2, Int((shown.width * scale / 2).rounded()) * 2)
+        let h = max(2, Int((shown.height * scale / 2).rounded()) * 2)
+        let rate = fps > 1 ? min(Double(fps), 60) : 30
+
+        let comp = AVMutableVideoComposition()
+        comp.renderSize = CGSize(width: w, height: h)
+        comp.frameDuration = CMTime(value: 1, timescale: CMTimeScale(rate.rounded()))
+        comp.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+        comp.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+        comp.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: duration)
+        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: video)
+        // поворот, сдвиг в начало координат, масштаб под размер вывода
+        let fit = transform
+            .concatenating(CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+            .concatenating(CGAffineTransform(scaleX: CGFloat(w) / shown.width, y: CGFloat(h) / shown.height))
+        layer.setTransform(fit, at: .zero)
+        instruction.layerInstructions = [layer]
+        comp.instructions = [instruction]
+
+        let writer = try AVAssetWriter(outputURL: out, fileType: .mp4)
+        writer.shouldOptimizeForNetworkUse = true
+        let color: [String: Any] = [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+        ]
+        let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: w,
+            AVVideoHeightKey: h,
+            AVVideoColorPropertiesKey: color,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: Int(vbr),
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+                AVVideoMaxKeyFrameIntervalKey: Int(rate.rounded()) * 2,
+            ] as [String: Any],
+        ])
+        vIn.expectsMediaDataInRealTime = false
+        guard writer.canAdd(vIn) else { throw Failed() }
+        writer.add(vIn)
+
+        var aIn: AVAssetWriterInput?
+        if let audio {
+            var channels = 2
+            var sampleRate = 44_100.0
+            if let desc = try? await audio.load(.formatDescriptions).first,
+               let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(desc)?.pointee {
+                channels = Int(min(2, max(1, asbd.mChannelsPerFrame)))
+                if asbd.mSampleRate == 48_000 { sampleRate = 48_000 }
+            }
+            let i = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVNumberOfChannelsKey: channels,
+                AVSampleRateKey: sampleRate,
+                AVEncoderBitRateKey: channels == 1 ? 96_000 : 128_000,
+            ])
+            i.expectsMediaDataInRealTime = false
+            if writer.canAdd(i) { writer.add(i); aIn = i }
+        }
+
+        let reader = try AVAssetReader(asset: asset)
+        let vOut = AVAssetReaderVideoCompositionOutput(videoTracks: [video], videoSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+        ])
+        vOut.videoComposition = comp
+        vOut.alwaysCopiesSampleData = false
+        guard reader.canAdd(vOut) else { throw Failed() }
+        reader.add(vOut)
+        var aOut: AVAssetReaderTrackOutput?
+        if let audio, aIn != nil {
+            let o = AVAssetReaderTrackOutput(track: audio, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
+            o.alwaysCopiesSampleData = false
+            if reader.canAdd(o) { reader.add(o); aOut = o }
+        }
+
+        guard writer.startWriting() else { throw writer.error ?? Failed() }
+        guard reader.startReading() else { writer.cancelWriting(); throw reader.error ?? Failed() }
+        writer.startSession(atSourceTime: .zero)
+
+        let total = max(duration.seconds, 0.1)
+        let queue = DispatchQueue(label: "sguardo.transcode")
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                let group = DispatchGroup()
+                func pump(_ input: AVAssetWriterInput, _ output: AVAssetReaderOutput, reports: Bool) {
+                    let box = Box()
+                    group.enter()
+                    input.requestMediaDataWhenReady(on: queue) {
+                        while input.isReadyForMoreMediaData && !box.finished {
+                            guard reader.status == .reading, let buf = output.copyNextSampleBuffer(), input.append(buf) else {
+                                box.finished = true
+                                input.markAsFinished()
+                                group.leave()
+                                return
+                            }
+                            if reports {
+                                let f = min(0.99, CMSampleBufferGetPresentationTimeStamp(buf).seconds / total)
+                                if f - box.lastReport >= 0.01 { box.lastReport = f; Task { @MainActor in progress(f) } }
+                            }
+                        }
+                    }
+                }
+                pump(vIn, vOut, reports: true)
+                if let aIn, let aOut { pump(aIn, aOut, reports: false) }
+                group.notify(queue: queue) {
+                    if reader.status != .completed || writer.status == .failed {
+                        let error = reader.error ?? writer.error ?? Failed()
+                        reader.cancelReading()
+                        writer.cancelWriting()
+                        cont.resume(throwing: error)
+                        return
+                    }
+                    writer.finishWriting {
+                        if writer.status == .completed { cont.resume() } else { cont.resume(throwing: writer.error ?? Failed()) }
+                    }
+                }
+            }
+        } onCancel: {
+            reader.cancelReading()
+        }
+        await progress(1)
     }
 }
 
@@ -100,30 +316,132 @@ final class UploadProgress: NSObject, URLSessionTaskDelegate {
 }
 
 extension API {
-    /// Загрузить файл с диска с прогрессом (тело запроса тоже собирается в файл — большое видео не держим в памяти).
+    /// Загрузить файл с диска с прогрессом. С 01.12.2026 файл уходит сам телом запроса (без формы) через фоновую
+    /// сессию iOS: свернули приложение — загрузка продолжается, сервер пишет файл на диск потоком (до 150 МБ).
     static func upload(file: URL, name: String, mime: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Attachment {
-        let boundary = "sguardo-\(UUID().uuidString)"
-        let body = FileManager.default.temporaryDirectory.appendingPathComponent("up-\(String(UUID().uuidString.prefix(8))).bin")
-        defer { try? FileManager.default.removeItem(at: body) }
-        FileManager.default.createFile(atPath: body.path, contents: nil)
-        let out = try FileHandle(forWritingTo: body)
-        func add(_ s: String) { out.write(s.data(using: .utf8)!) }
-        add("--\(boundary)\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\n\(name)\r\n")
-        add("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(name)\"\r\nContent-Type: \(mime)\r\n\r\n")
-        let input = try FileHandle(forReadingFrom: file)
-        while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty { out.write(chunk) }
-        try input.close()
-        add("\r\n--\(boundary)--\r\n")
-        try out.close()
-
+        let size = MediaPrep.size(file)
+        guard size > 0 else { throw APIError(status: 0, message: "Файл не найден на телефоне, выбери его заново") }
+        if size > MediaPrep.maxUpload { throw APIError(status: 413, message: "Файл больше 150 МБ: так много мессенджеры не принимают") }
         var req = URLRequest(url: url("/api/files/upload/"))
         req.httpMethod = "POST"
-        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        req.timeoutInterval = 300
-        let (d, resp) = try await session.upload(for: req, fromFile: body, delegate: UploadProgress(progress))
-        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        req.setValue(mime, forHTTPHeaderField: "Content-Type")
+        // в заголовке только ASCII: имя кодируем как encodeURIComponent (сервер раскодирует)
+        let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~")
+        req.setValue(name.addingPercentEncoding(withAllowedCharacters: safe) ?? "file", forHTTPHeaderField: "X-File-Name")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        // фоновая сессия не берёт куки сама — кладём сессию в заголовок явно (только для своего сервера)
+        for (k, v) in HTTPCookie.requestHeaderFields(with: cookies) { req.setValue(v, forHTTPHeaderField: k) }
+        let (d, status) = try await BackgroundUploads.shared.upload(req, file: file, progress: progress)
         if status >= 400 { throw APIError(status: status, message: errorText(d, status: status)) }
         progress(1)
         return try decode(UploadResponse.self, d).attachment
+    }
+}
+
+/// Немного времени у iOS после сворачивания (обычно ~30 с), чтобы сообщение с файлом успело уйти.
+/// Время кончилось — честно возвращаем его системе (иначе iOS закрыла бы приложение). Только с главного потока.
+final class BackgroundTime {
+    private var id: UIBackgroundTaskIdentifier = .invalid
+
+    static func begin(_ name: String) -> BackgroundTime {
+        let t = BackgroundTime()
+        t.id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak t] in t?.end() }
+        return t
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}
+
+/// Фоновая сессия загрузок: файл отдаётся системе, и она догружает его, даже когда приложение свернуто.
+/// Вернулись в приложение — ответ сервера приходит сюда, и отправка сообщения продолжается.
+final class BackgroundUploads: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    static let shared = BackgroundUploads()
+    static let identifier = "dev.disify.batch.uploads"
+
+    /// Система разбудила приложение после фоновой загрузки — этот обработчик зовём, когда события разобраны.
+    var systemCompletion: (() -> Void)?
+
+    private final class Job {
+        var data = Data()
+        let progress: @Sendable (Double) -> Void
+        let done: (Result<(Data, Int), Error>) -> Void
+        init(progress: @escaping @Sendable (Double) -> Void, done: @escaping (Result<(Data, Int), Error>) -> Void) {
+            self.progress = progress
+            self.done = done
+        }
+    }
+    private final class TaskRef: @unchecked Sendable { var task: URLSessionTask? }
+
+    private let lock = NSLock()
+    private var jobs: [Int: Job] = [:]
+    private var session: URLSession!
+
+    private override init() {
+        super.init()
+        let c = URLSessionConfiguration.background(withIdentifier: Self.identifier)
+        c.sessionSendsLaunchEvents = true
+        c.isDiscretionary = false
+        c.httpShouldSetCookies = false
+        c.httpCookieAcceptPolicy = .never
+        c.timeoutIntervalForResource = 6 * 60 * 60
+        session = URLSession(configuration: c, delegate: self, delegateQueue: nil)
+    }
+
+    /// Разбудить сессию при запуске: если система закончила загрузку, пока приложения не было, — она расскажет.
+    func wake() { _ = session }
+
+    func upload(_ req: URLRequest, file: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> (Data, Int) {
+        let ref = TaskRef()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<(Data, Int), Error>) in
+                let task = session.uploadTask(with: req, fromFile: file)
+                let job = Job(progress: progress) { cont.resume(with: $0) }
+                lock.lock()
+                jobs[task.taskIdentifier] = job
+                ref.task = task
+                lock.unlock()
+                task.resume()
+            }
+        } onCancel: {
+            lock.lock(); let t = ref.task; lock.unlock()
+            t?.cancel()
+        }
+    }
+
+    private func job(_ task: URLSessionTask) -> Job? {
+        lock.lock(); defer { lock.unlock() }
+        return jobs[task.taskIdentifier]
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0, let j = job(task) else { return }
+        // 99%: последний процент — ответ сервера (он ещё считает превью)
+        j.progress(min(0.99, Double(totalBytesSent) / Double(totalBytesExpectedToSend)))
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock(); jobs[dataTask.taskIdentifier]?.data.append(data); lock.unlock()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock(); let j = jobs.removeValue(forKey: task.taskIdentifier); lock.unlock()
+        guard let j else { return }
+        if let error {
+            let cancelled = (error as? URLError)?.code == .cancelled
+            j.done(.failure(cancelled ? CancellationError() : APIError(status: 0, message: "Связь прервалась — нажми «Повторить»")))
+        } else {
+            j.done(.success((j.data, (task.response as? HTTPURLResponse)?.statusCode ?? 0)))
+        }
+    }
+
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        DispatchQueue.main.async {
+            self.systemCompletion?()
+            self.systemCompletion = nil
+        }
     }
 }

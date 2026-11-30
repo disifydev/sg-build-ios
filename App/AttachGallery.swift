@@ -9,6 +9,7 @@ import PDFKit
 /// «Правка» на выбранных фото, подпись «Добавить подпись…» и отправка; иначе — вкладки Галерея · Файл · Счёт · Шаблон.
 struct AttachGallerySheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(Store.self) private var store
     /// готовые к отправке кадры (сжатые) и подпись
     let onSend: ([PendingMedia.AlbumPart], String) -> Void
     let onSystemPicker: () -> Void
@@ -331,6 +332,7 @@ struct AttachGallerySheet: View {
         let chosen = picked.compactMap { id in assets.first { $0.localIdentifier == id } }
         var parts: [PendingMedia.AlbumPart] = []
         let stamp = Int(Date().timeIntervalSince1970)
+        var lost = 0
         for (n, a) in chosen.enumerated() {
             if a.mediaType == .video {
                 if let url = await videoFile(a) {
@@ -338,6 +340,8 @@ struct AttachGallerySheet: View {
                     let ext = url.pathExtension.lowercased()
                     parts.append(.init(url: url, name: "video-\(stamp)-\(n).\(ext.isEmpty ? "mov" : ext)",
                                        mime: ext == "mp4" ? "video/mp4" : "video/quicktime", video: true, preview: preview))
+                } else {
+                    lost += 1
                 }
             } else {
                 var data: Data?
@@ -350,6 +354,8 @@ struct AttachGallerySheet: View {
                 }
             }
         }
+        // молча не теряем: скажем, что видео не открылось (нет в iCloud, нет связи)
+        if lost > 0 { store.show(lost == 1 ? "Одно видео не открылось — проверь, что оно скачано из iCloud" : "\(lost) видео не открылись — проверь, что они скачаны из iCloud", ok: false) }
         guard !parts.isEmpty else { return }
         haptic(.medium)
         onSend(parts, caption.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -366,7 +372,14 @@ struct AttachGallerySheet: View {
         }
     }
 
+    /// Видео из галереи файлом. Замедленное и отредактированное iOS отдаёт не файлом, а композицией (AVComposition) —
+    /// раньше такие молча пропускались («часть видео не отправляется»); теперь их собирает в mp4 сама Фотоплёнка.
     private func videoFile(_ a: PHAsset) async -> URL? {
+        if let u = await plainVideo(a) { return u }
+        return await exportedVideo(a)
+    }
+
+    private func plainVideo(_ a: PHAsset) async -> URL? {
         await withCheckedContinuation { c in
             let o = PHVideoRequestOptions()
             o.isNetworkAccessAllowed = true
@@ -376,6 +389,28 @@ struct AttachGallerySheet: View {
                 guard let u = (av as? AVURLAsset)?.url else { c.resume(returning: nil); return }
                 let dest = FileManager.default.temporaryDirectory.appendingPathComponent("pick-\(String(UUID().uuidString.prefix(8))).\(u.pathExtension.isEmpty ? "mov" : u.pathExtension)")
                 do { try FileManager.default.copyItem(at: u, to: dest); c.resume(returning: dest) } catch { c.resume(returning: nil) }
+            }
+        }
+    }
+
+    private func exportedVideo(_ a: PHAsset) async -> URL? {
+        await withCheckedContinuation { c in
+            let o = PHVideoRequestOptions()
+            o.isNetworkAccessAllowed = true
+            o.version = .current
+            o.deliveryMode = .highQualityFormat
+            PHImageManager.default().requestExportSession(forVideo: a, options: o, exportPreset: AVAssetExportPresetHighestQuality) { session, _ in
+                guard let session else { c.resume(returning: nil); return }
+                let dest = FileManager.default.temporaryDirectory.appendingPathComponent("pick-\(String(UUID().uuidString.prefix(8))).mp4")
+                session.outputURL = dest
+                session.outputFileType = .mp4
+                session.shouldOptimizeForNetworkUse = true
+                session.exportAsynchronously {
+                    if session.status == .completed { c.resume(returning: dest) } else {
+                        try? FileManager.default.removeItem(at: dest)
+                        c.resume(returning: nil)
+                    }
+                }
             }
         }
     }

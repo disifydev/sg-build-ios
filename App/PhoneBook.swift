@@ -89,7 +89,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         Push.delegate = self
+        BackgroundUploads.shared.wake()
         return true
+    }
+
+    /// Фоновая загрузка видео закончилась, пока приложение было свернуто: система будит нас, отдаём обработчик сессии.
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        if identifier == BackgroundUploads.identifier {
+            BackgroundUploads.shared.systemCompletion = completionHandler
+            BackgroundUploads.shared.wake()
+        } else {
+            completionHandler()
+        }
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {

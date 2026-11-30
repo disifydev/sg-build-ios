@@ -100,8 +100,12 @@ struct ChatView: View {
     @State private var pressing = false
     @State private var pressSendMode = false
     @State private var holdTask: Task<Void, Never>?
-    /// когда нажали микрофон: короче 0,25 с — это тап (переключить голосовое/кружок), а не запись
+    /// когда нажали микрофон: короче `tapLimit` — это тап (переключить голосовое/кружок), а не запись
     @State private var pressAt: Date?
+    /// запись уже идёт с касания, но показываем её, только когда палец держат дольше тапа: короткий тап
+    /// переключает режим тихо, без вспышки интерфейса записи и без «Слишком коротко»
+    @State private var holdShown = false
+    private let tapLimit: TimeInterval = 0.35
     @State private var noMic = false
     /// подсказка над микрофоном после короткого тапа (эталон: «Звук — удерживайте. Видео — нажмите»)
     @State private var modeTip: String?
@@ -1209,7 +1213,7 @@ struct ChatView: View {
                     pressing = true
                     pressSendMode = sendMode
                     if !sendMode {
-                        beginHold(canNote: canNote)
+                        beginHold(canNote: canNote, at: v.time)
                     } else if hasText && recPhase == .idle {
                         sendHoldTask?.cancel()
                         sendHoldTask = Task { @MainActor in
@@ -1249,7 +1253,7 @@ struct ChatView: View {
                     if abs(v.translation.width) < 40 && abs(v.translation.height) < 40 { tapSend(conv, sendMode: true, hasText: hasText) }
                     return
                 }
-                endHold(canNote: canNote)
+                endHold(canNote: canNote, at: v.time)
             }
     }
 
@@ -1258,11 +1262,17 @@ struct ChatView: View {
     }
 
     /// Запись начинается сразу при касании (как в Telegram); если отпустили быстро — это был тап, запись выбрасывается.
-    private func beginHold(canNote: Bool) {
+    private func beginHold(canNote: Bool, at: Date) {
         holdTask?.cancel()
-        holdTask = nil
-        pressAt = Date()
-        haptic(.medium)
+        // время касания из самого жеста: тяжёлый запуск камеры не растягивает тап до «удержания»
+        pressAt = at
+        holdShown = false
+        holdTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(tapLimit * 1_000_000_000))
+            guard !Task.isCancelled, pressing else { return }
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) { holdShown = true }
+            haptic(.medium)
+        }
         if videoMode && canNote {
             startNote()
             return
@@ -1280,9 +1290,13 @@ struct ChatView: View {
         }
     }
 
-    private func endHold(canNote: Bool) {
-        let quick: Bool = pressAt.map { Date().timeIntervalSince($0) < 0.25 } ?? false
+    private func endHold(canNote: Bool, at: Date) {
+        // тап или удержание — по времени событий жеста (не по таймеру: занятый запуском камеры поток его задерживает)
+        let quick: Bool = pressAt.map { at.timeIntervalSince($0) < tapLimit } ?? false
         pressAt = nil
+        holdTask?.cancel()
+        holdTask = nil
+        holdShown = false
         if quick {
             // короткое нажатие: в Telegram переключает голосовое/кружок, в других сетях — подсказка
             if notePhase == .recording { cancelNote() } else { recorder.cancel() }
@@ -1335,7 +1349,11 @@ struct ChatView: View {
 
     // MARK: кружок над полем ввода
 
-    private var recPhase: VoiceRecorder.Phase { notePhase != .idle ? notePhase : recorder.phase }
+    private var recPhase: VoiceRecorder.Phase {
+        let p = notePhase != .idle ? notePhase : recorder.phase
+        // первые доли секунды удержания запись не показываем: вдруг это тап
+        return p == .recording && pressing && !holdShown ? .idle : p
+    }
     private var recElapsed: TimeInterval { notePhase != .idle ? cam.elapsed : recorder.elapsed }
     private var isRecActive: Bool { recPhase != .idle }
 
@@ -1406,7 +1424,7 @@ struct ChatView: View {
 
     /// Живой круг камеры над полем ввода (поверх ленты), кольцо до 60 с; в режиме без рук — «сменить камеру» и «стоп».
     @ViewBuilder private var noteOverlay: some View {
-        if notePhase != .idle {
+        if notePhase != .idle && !(notePhase == .recording && pressing && !holdShown) {
             ZStack(alignment: .bottom) {
                 // как в Telegram: чат за кружком размыт; «вспышка» — белый экран
                 Group {
@@ -1556,6 +1574,9 @@ struct ChatView: View {
             pendingMedia[i].progress = 0
         }
         if store.fixture { return }
+        // свернули приложение — iOS даёт ещё немного времени: файл догружает фоновая сессия, а сообщение успевает уйти
+        let bg = BackgroundTime.begin("send-media")
+        defer { bg.end() }
         struct Part { var url: URL; var name: String; var mime: String; let video: Bool; let preview: UIImage? }
         var parts: [Part] = p.album.isEmpty
             ? [Part(url: p.url, name: p.name, mime: p.mime, video: p.kind == .video || p.kind == .note, preview: p.preview)]
@@ -1570,8 +1591,8 @@ struct ChatView: View {
                 var base = Double(k)
                 if part.video && p.kind != .note {
                     let b0 = base
+                    // исходник не удаляем: «Повторить» берёт его же (пережатое MediaPrep помнит и второй раз не жмёт)
                     if let small = await MediaPrep.video(part.url, progress: { f in setProgress(id, (b0 + f * 0.3) / n) }) {
-                        try? FileManager.default.removeItem(at: part.url)
                         part.url = small
                         part.name = (part.name as NSString).deletingPathExtension + ".mp4"
                         part.mime = "video/mp4"
@@ -1602,6 +1623,8 @@ struct ChatView: View {
         if ok {
             for part in parts { try? FileManager.default.removeItem(at: part.url) }
             try? FileManager.default.removeItem(at: p.url)
+            MediaPrep.discard(p.url)
+            for part in p.album { try? FileManager.default.removeItem(at: part.url); MediaPrep.discard(part.url) }
             withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { pendingMedia.removeAll { $0.id == id } }
         } else if let i = pendingMedia.firstIndex(where: { $0.id == id }) {
             withAnimation { pendingMedia[i].failed = true }
@@ -1613,7 +1636,8 @@ struct ChatView: View {
         uploads[p.id]?.cancel()
         uploads[p.id] = nil
         try? FileManager.default.removeItem(at: p.url)
-        for part in p.album { try? FileManager.default.removeItem(at: part.url) }
+        MediaPrep.discard(p.url)
+        for part in p.album { try? FileManager.default.removeItem(at: part.url); MediaPrep.discard(part.url) }
         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { pendingMedia.removeAll { $0.id == p.id } }
     }
 
