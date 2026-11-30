@@ -128,6 +128,31 @@ struct MediaTile: View {
 
 // MARK: - отправка вложений: сразу в ленте, со «Повторить»
 
+/// Правки видео перед отправкой, как в Telegram: обрезка по времени, формат кадра, рисунок поверх, разрешение.
+struct VideoEdit {
+    /// начало и конец (секунды); end = nil — до конца
+    var start: Double = 0
+    var end: Double? = nil
+    /// формат кадра после обрезки (ширина/высота); nil — как снято
+    var aspect: CGFloat? = nil
+    /// короткая сторона кадра: 1080 / 720 / 480 / 360 / 240; nil — по длине видео (≈720p)
+    var shortSide: CGFloat? = nil
+    /// прозрачный рисунок поверх кадра (в пропорциях кадра после обрезки)
+    var drawing: UIImage? = nil
+
+    var isEmpty: Bool { start <= 0 && end == nil && aspect == nil && shortSide == nil && drawing == nil }
+}
+
+/// Как отправить выбранное (меню у кнопки «Отправить» и предпросмотр выбранного).
+struct AttachOptions: Equatable {
+    /// файлом, без сжатия (оригинал)
+    var asFiles = false
+    /// фото до 4096 px, видео 1080p
+    var hq = false
+    /// несколько фото и видео — одним альбомом
+    var grouped = true
+}
+
 struct PendingMedia: Identifiable, Equatable {
     enum Kind { case voice, note, image, video, file }
     let id = UUID().uuidString
@@ -144,6 +169,8 @@ struct PendingMedia: Identifiable, Equatable {
     var preview: UIImage? = nil
     /// альбом: несколько фото и видео одним сообщением (как в Telegram, до 10)
     var album: [AlbumPart] = []
+    /// правки видео из предпросмотра (обрезка, формат, рисунок, разрешение) — применяются при сжатии
+    var edit: VideoEdit? = nil
 
     struct AlbumPart {
         let url: URL
@@ -151,6 +178,7 @@ struct PendingMedia: Identifiable, Equatable {
         let mime: String
         let video: Bool
         let preview: UIImage?
+        var edit: VideoEdit? = nil
     }
 
     static func == (a: PendingMedia, b: PendingMedia) -> Bool { a.id == b.id && a.failed == b.failed && a.progress == b.progress }

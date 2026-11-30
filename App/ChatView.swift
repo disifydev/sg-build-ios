@@ -238,14 +238,27 @@ struct ChatView: View {
                 case .invoice: InvoiceSheet(convId: conv.id)
                 case .attach:
                     AttachGallerySheet(
-                        onSend: { parts, caption in
+                        onSend: { parts, caption, options in
                             sheet = nil
-                            guard let first = parts.first else { return }
+                            guard !parts.isEmpty else { return }
                             let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                             let text = caption.isEmpty ? typed : caption
                             if caption.isEmpty { draft = "" }
-                            enqueue(PendingMedia(kind: first.video ? .video : .image, url: first.url, name: first.name, mime: first.mime, text: text,
-                                                 preview: first.preview, album: parts.count > 1 ? parts : []))
+                            if options.asFiles {
+                                // без сжатия: каждый оригинал отдельным файлом, подпись у первого
+                                for (i, p) in parts.enumerated() {
+                                    enqueue(PendingMedia(kind: .file, url: p.url, name: p.name, mime: p.mime, text: i == 0 ? text : "", preview: p.preview))
+                                }
+                            } else if !options.grouped || parts.count == 1 {
+                                for (i, p) in parts.enumerated() {
+                                    enqueue(PendingMedia(kind: p.video ? .video : .image, url: p.url, name: p.name, mime: p.mime, text: i == 0 ? text : "",
+                                                         preview: p.preview, edit: p.edit))
+                                }
+                            } else {
+                                let first = parts[0]
+                                enqueue(PendingMedia(kind: first.video ? .video : .image, url: first.url, name: first.name, mime: first.mime, text: text,
+                                                     preview: first.preview, album: parts))
+                            }
                         },
                         onSystemPicker: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showPhotos = true } },
                         onFiles: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showFiles = true } },
@@ -1577,10 +1590,10 @@ struct ChatView: View {
         // свернули приложение — iOS даёт ещё немного времени: файл догружает фоновая сессия, а сообщение успевает уйти
         let bg = BackgroundTime.begin("send-media")
         defer { bg.end() }
-        struct Part { var url: URL; var name: String; var mime: String; let video: Bool; let preview: UIImage? }
+        struct Part { var url: URL; var name: String; var mime: String; let video: Bool; let preview: UIImage?; let edit: VideoEdit? }
         var parts: [Part] = p.album.isEmpty
-            ? [Part(url: p.url, name: p.name, mime: p.mime, video: p.kind == .video || p.kind == .note, preview: p.preview)]
-            : p.album.map { Part(url: $0.url, name: $0.name, mime: $0.mime, video: $0.video, preview: $0.preview) }
+            ? [Part(url: p.url, name: p.name, mime: p.mime, video: p.kind == .video || p.kind == .note, preview: p.preview, edit: p.edit)]
+            : p.album.map { Part(url: $0.url, name: $0.name, mime: $0.mime, video: $0.video, preview: $0.preview, edit: $0.edit) }
         let n = Double(parts.count)
         let id = p.id
         var ok = false
@@ -1592,7 +1605,7 @@ struct ChatView: View {
                 if part.video && p.kind != .note {
                     let b0 = base
                     // исходник не удаляем: «Повторить» берёт его же (пережатое MediaPrep помнит и второй раз не жмёт)
-                    if let small = await MediaPrep.video(part.url, progress: { f in setProgress(id, (b0 + f * 0.3) / n) }) {
+                    if let small = await MediaPrep.video(part.url, edit: part.edit, progress: { f in setProgress(id, (b0 + f * 0.3) / n) }) {
                         part.url = small
                         part.name = (part.name as NSString).deletingPathExtension + ".mp4"
                         part.mime = "video/mp4"

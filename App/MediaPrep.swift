@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import AVFoundation
+import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
 import CoreTransferable
@@ -8,11 +9,11 @@ import CoreTransferable
 /// Подготовка медиа к отправке, как в Telegram: фото ужимаются до 2560 точек по длинной стороне,
 /// видео пережимаются в 720p, всё — не на главном потоке. Плюс декодирование картинок под размер экрана.
 enum MediaPrep {
-    /// Фото: JPEG до 2560 px и превью до 1280 px (его же показываем в ленте до и после отправки).
-    static func photo(_ data: Data) async -> (jpeg: Data, preview: UIImage)? {
+    /// Фото: JPEG до 2560 px (высокое качество — до 4096) и превью до 1280 px (его же показываем в ленте до и после отправки).
+    static func photo(_ data: Data, hq: Bool = false) async -> (jpeg: Data, preview: UIImage)? {
         await Task.detached(priority: .userInitiated) { () -> (Data, UIImage)? in
-            guard let big = downsample(data, maxPixel: 2560),
-                  let jpeg = big.jpegData(compressionQuality: 0.82) else { return nil }
+            guard let big = downsample(data, maxPixel: hq ? 4096 : 2560),
+                  let jpeg = big.jpegData(compressionQuality: hq ? 0.92 : 0.82) else { return nil }
             let small = downsample(data, maxPixel: 1280) ?? big
             return (jpeg, small)
         }.value
@@ -52,29 +53,32 @@ enum MediaPrep {
     /// Видео как в Telegram: 720p и ~2,5 Мбит/с; длинное — битрейт и размер кадра меньше, чтобы файл влез в 150 МБ
     /// (1 минута ≈ 19 МБ вместо 40–60 у системного 720p — грузится в 2–3 раза быстрее). progress 0…1.
     /// nil — не вышло (тогда уйдёт как есть). Исходник не трогаем: он нужен для «Повторить».
-    static func video(_ url: URL, progress: @escaping @MainActor (Double) -> Void) async -> URL? {
+    static func video(_ url: URL, edit: VideoEdit? = nil, progress: @escaping @MainActor (Double) -> Void) async -> URL? {
         lock.lock(); let cached = prepared[url]; lock.unlock()
         if let cached, FileManager.default.fileExists(atPath: cached.path) { await progress(1); return cached }
         let asset = AVURLAsset(url: url)
-        let seconds = ((try? await asset.load(.duration))?.seconds).flatMap { $0.isFinite ? $0 : nil } ?? 0
+        let full = ((try? await asset.load(.duration))?.seconds).flatMap { $0.isFinite ? $0 : nil } ?? 0
+        let edit = (edit?.isEmpty ?? true) ? nil : edit
+        // с правками системный пресет не подходит (не умеет обрезку и рисунок) — только свой кодировщик
+        let seconds = edit.map { max(0.5, min($0.end ?? full, full) - $0.start) } ?? full
         // свернули приложение посреди сжатия — iOS прерывает кодирование; ждём возвращения и жмём заново (до 3 раз)
         for _ in 0..<3 {
             if Task.isCancelled { return nil }
             let out = FileManager.default.temporaryDirectory.appendingPathComponent("send-\(String(UUID().uuidString.prefix(8))).mp4")
             var done = false
             do {
-                try await Transcoder(asset: asset, seconds: seconds).run(to: out, progress: progress)
+                try await Transcoder(asset: asset, seconds: seconds, edit: edit).run(to: out, progress: progress)
                 done = true
             } catch {
                 try? FileManager.default.removeItem(at: out)
                 if Task.isCancelled { return nil }
-                // свой кодировщик не справился (редкий формат) — системный пресет по лесенке размеров
-                if await isActive(), await exportLadder(asset, seconds: seconds, to: out, progress: progress) { done = true }
+                // свой кодировщик не справился (редкий формат) — системный пресет по лесенке размеров (без правок)
+                if await isActive(), await exportLadder(asset, seconds: full, to: out, progress: progress) { done = true }
             }
             if done {
                 let a = size(url), b = size(out)
-                // сжатое оказалось больше исходника (уже маленькое видео) — шлём исходник
-                if a > 0, b >= a, a <= maxUpload { try? FileManager.default.removeItem(at: out); return nil }
+                // сжатое оказалось больше исходника (уже маленькое видео без правок) — шлём исходник
+                if edit == nil, a > 0, b >= a, a <= maxUpload { try? FileManager.default.removeItem(at: out); return nil }
                 lock.lock(); prepared[url] = out; lock.unlock()
                 return out
             }
@@ -139,6 +143,7 @@ enum MediaPrep {
 struct Transcoder {
     let asset: AVURLAsset
     let seconds: Double
+    var edit: VideoEdit? = nil
 
     struct Failed: Error {}
     /// Общие флаги для обработчиков на очереди кодирования.
@@ -157,34 +162,87 @@ struct Transcoder {
         let shown = CGSize(width: abs(rect.width), height: abs(rect.height))
         guard shown.width >= 2, shown.height >= 2, duration.seconds > 0 else { throw Failed() }
 
-        // битрейт под длину: 2,5 Мбит/с, а длинному видео — сколько влезает в 140 МБ; при малом битрейте и кадр меньше
-        let audioBits = audio == nil ? 0.0 : 128_000.0
-        var vbr = min(2_500_000, MediaPrep.budgetBits / max(seconds, duration.seconds, 1) - audioBits)
-        var side: CGFloat = 1280
-        if vbr < 1_100_000 { side = 854 }
-        if vbr < 550_000 { side = 640 }
-        vbr = max(vbr, 300_000)
-        let scale = min(1, side / max(shown.width, shown.height))
-        let w = max(2, Int((shown.width * scale / 2).rounded()) * 2)
-        let h = max(2, Int((shown.height * scale / 2).rounded()) * 2)
-        let rate = fps > 1 ? min(Double(fps), 60) : 30
+        // отрезок по времени (обрезка в предпросмотре)
+        let startSec = max(0, min(edit?.start ?? 0, duration.seconds - 0.1))
+        let endSec = min(edit?.end ?? duration.seconds, duration.seconds)
+        let range = CMTimeRange(start: CMTime(seconds: startSec, preferredTimescale: 600),
+                                end: CMTime(seconds: max(endSec, startSec + 0.1), preferredTimescale: 600))
+        let clip = max(range.duration.seconds, 0.1)
 
-        let comp = AVMutableVideoComposition()
-        comp.renderSize = CGSize(width: w, height: h)
+        // формат кадра: обрезка по центру до выбранных пропорций
+        var crop = CGRect(origin: .zero, size: shown)
+        if let a = edit?.aspect, a > 0 {
+            if shown.width / shown.height > a {
+                let cw = shown.height * a
+                crop = CGRect(x: (shown.width - cw) / 2, y: 0, width: cw, height: shown.height)
+            } else {
+                let ch = shown.width / a
+                crop = CGRect(x: 0, y: (shown.height - ch) / 2, width: shown.width, height: ch)
+            }
+        }
+
+        // битрейт под длину: 2,5 Мбит/с, а длинному видео — сколько влезает в 140 МБ; при малом битрейте и кадр меньше.
+        // Разрешение выбрано вручную (1080…240) — кадр по нему, битрейт по таблице, но не больше, чем влезает.
+        let audioBits = audio == nil ? 0.0 : 128_000.0
+        let fits = MediaPrep.budgetBits / max(min(seconds, clip), 1) - audioBits
+        var vbr: Double
+        var scale: CGFloat
+        if let s = edit?.shortSide {
+            let short = min(crop.width, crop.height)
+            scale = min(1, s / short)
+            let table: [CGFloat: Double] = [1080: 4_500_000, 720: 2_500_000, 480: 1_200_000, 360: 800_000, 240: 450_000]
+            vbr = min(table[s] ?? 2_500_000, fits)
+        } else {
+            vbr = min(2_500_000, fits)
+            var side: CGFloat = 1280
+            if vbr < 1_100_000 { side = 854 }
+            if vbr < 550_000 { side = 640 }
+            scale = min(1, side / max(crop.width, crop.height))
+        }
+        vbr = max(vbr, 250_000)
+        let w = max(2, Int((crop.width * scale / 2).rounded()) * 2)
+        let h = max(2, Int((crop.height * scale / 2).rounded()) * 2)
+        let rate = fps > 1 ? min(Double(fps), 60) : 30
+        let outSize = CGSize(width: w, height: h)
+
+        let comp: AVMutableVideoComposition
+        if edit?.aspect != nil || edit?.drawing != nil {
+            // обрезка кадра и рисунок — через Core Image: кадр уже повёрнут, режем, масштабируем, кладём рисунок сверху
+            let k = CGFloat(w) / crop.width
+            // в Core Image начало координат внизу: y обрезки считаем от низа кадра
+            let ciCrop = CGRect(x: crop.minX, y: shown.height - crop.maxY, width: crop.width, height: crop.height)
+            let overlay: CIImage? = edit?.drawing.flatMap { CIImage(image: $0) }.flatMap { ci -> CIImage? in
+                guard ci.extent.width > 0, ci.extent.height > 0 else { return nil }
+                return ci.transformed(by: CGAffineTransform(translationX: -ci.extent.minX, y: -ci.extent.minY))
+                    .transformed(by: CGAffineTransform(scaleX: outSize.width / ci.extent.width, y: outSize.height / ci.extent.height))
+            }
+            let base = try await AVMutableVideoComposition.videoComposition(with: asset, applyingCIFiltersWithHandler: { request in
+                var img = request.sourceImage.cropped(to: ciCrop)
+                    .transformed(by: CGAffineTransform(translationX: -ciCrop.minX, y: -ciCrop.minY))
+                    .transformed(by: CGAffineTransform(scaleX: k, y: k))
+                if let overlay { img = overlay.composited(over: img) }
+                request.finish(with: img.cropped(to: CGRect(origin: .zero, size: outSize)), context: nil)
+            })
+            guard let m = base.mutableCopy() as? AVMutableVideoComposition else { throw Failed() }
+            comp = m
+        } else {
+            comp = AVMutableVideoComposition()
+            let instruction = AVMutableVideoCompositionInstruction()
+            instruction.timeRange = CMTimeRange(start: .zero, duration: duration)
+            let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: video)
+            // поворот, сдвиг в начало координат, масштаб под размер вывода
+            let fit = transform
+                .concatenating(CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+                .concatenating(CGAffineTransform(scaleX: CGFloat(w) / shown.width, y: CGFloat(h) / shown.height))
+            layer.setTransform(fit, at: .zero)
+            instruction.layerInstructions = [layer]
+            comp.instructions = [instruction]
+        }
+        comp.renderSize = outSize
         comp.frameDuration = CMTime(value: 1, timescale: CMTimeScale(rate.rounded()))
         comp.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
         comp.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
         comp.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
-        let instruction = AVMutableVideoCompositionInstruction()
-        instruction.timeRange = CMTimeRange(start: .zero, duration: duration)
-        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: video)
-        // поворот, сдвиг в начало координат, масштаб под размер вывода
-        let fit = transform
-            .concatenating(CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
-            .concatenating(CGAffineTransform(scaleX: CGFloat(w) / shown.width, y: CGFloat(h) / shown.height))
-        layer.setTransform(fit, at: .zero)
-        instruction.layerInstructions = [layer]
-        comp.instructions = [instruction]
 
         let writer = try AVAssetWriter(outputURL: out, fileType: .mp4)
         writer.shouldOptimizeForNetworkUse = true
@@ -228,6 +286,7 @@ struct Transcoder {
         }
 
         let reader = try AVAssetReader(asset: asset)
+        reader.timeRange = range
         let vOut = AVAssetReaderVideoCompositionOutput(videoTracks: [video], videoSettings: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
         ])
@@ -244,9 +303,10 @@ struct Transcoder {
 
         guard writer.startWriting() else { throw writer.error ?? Failed() }
         guard reader.startReading() else { writer.cancelWriting(); throw reader.error ?? Failed() }
-        writer.startSession(atSourceTime: .zero)
+        writer.startSession(atSourceTime: range.start)
 
-        let total = max(duration.seconds, 0.1)
+        let total = clip
+        let t0 = range.start.seconds
         let queue = DispatchQueue(label: "sguardo.transcode")
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
@@ -263,7 +323,7 @@ struct Transcoder {
                                 return
                             }
                             if reports {
-                                let f = min(0.99, CMSampleBufferGetPresentationTimeStamp(buf).seconds / total)
+                                let f = min(0.99, max(0, CMSampleBufferGetPresentationTimeStamp(buf).seconds - t0) / total)
                                 if f - box.lastReport >= 0.01 { box.lastReport = f; Task { @MainActor in progress(f) } }
                             }
                         }
