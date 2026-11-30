@@ -467,11 +467,11 @@ struct ChatView: View {
                         PendingMediaBubble(item: p, onRetry: { restart(p) }, onDrop: { dropPending(p) })
                             .id("pending-media-" + p.id)
                     }
-                    Color.clear.frame(height: 1).id("bottom")
+                    // низ ленты = место под полем ввода: прокрутка «вниз» ставит последнее сообщение над полем, а не под ним
+                    Color.clear.frame(height: bottomH > 0 ? bottomH + 12 : 96 + extra).id("bottom")
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, conv.pins.isEmpty ? 104 : 150)
-                .padding(.bottom, bottomH > 0 ? bottomH + 12 : 96 + extra)
                 .animation(.spring(response: 0.35, dampingFraction: 0.85), value: msgs.count)
             }
             .defaultScrollAnchor(.bottom)
@@ -497,14 +497,14 @@ struct ChatView: View {
                 // панель ввода выросла (ответ, подсказка) — низ ленты не должен уйти под неё
                 if new > old { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
             }
-            .onChange(of: msgs.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+            .onChange(of: msgs.count) { _, _ in toBottom(proxy) }
             .onChange(of: pinJump) { _, id in
                 guard let id else { return }
                 jump(to: id, proxy: proxy)
                 pinJump = nil
             }
-            .onChange(of: sending.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
-            .onChange(of: pendingMedia.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+            .onChange(of: sending.count) { _, _ in toBottom(proxy) }
+            .onChange(of: pendingMedia.count) { _, _ in toBottom(proxy) }
             .onChange(of: inputFocused) { _, f in
                 if f { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } } }
             }
@@ -1292,6 +1292,12 @@ struct ChatView: View {
         } else if recorder.phase == .recording {
             Task { await sendVoice() }
         }
+    }
+
+    /// Вниз после отправки или нового сообщения: сразу и ещё раз, когда пузырь встал на место (вставка анимируется).
+    private func toBottom(_ proxy: ScrollViewProxy) {
+        DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
     }
 
     private func showModeTip(_ t: String) {
