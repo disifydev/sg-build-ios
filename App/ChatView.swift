@@ -275,6 +275,10 @@ struct ChatView: View {
         .onChange(of: cam.outputURL) { _, url in
             if let url { noteRecorded(url) }
         }
+        .onChange(of: cam.isFront) { _, front in
+            // перевернули камеру со вспышкой: экран гаснет и загорается фонарик сзади (и наоборот)
+            if noteFlash { withAnimation(.easeOut(duration: 0.2)) { applyFlash(front: front) } }
+        }
         .onChange(of: cam.emptyStops) { _, _ in
             // отпустили раньше, чем камера дала первый кадр — файла нет, просто закрываем
             noteFinish = nil
@@ -1146,7 +1150,7 @@ struct ChatView: View {
         .background(Circle().fill(recording ? Pal.danger : (filled ? Pal.acc : .clear)))
         .contentTransition(.symbolEffect(.replace))
         .contentShape(Circle())
-        .glass(.light, in: Circle(), interactive: true)
+        .glass(.light, in: Circle(), interactive: false)
         // стекло двигается вместе с кнопкой: без «второго кружка» за красным микрофоном
         // как в Telegram: кнопка раздувается и дышит в такт голосу
         .background {
@@ -1161,7 +1165,8 @@ struct ChatView: View {
         }
         .scaleEffect(recording ? 1.7 : 1)
         .offset(x: recording ? min(0, dragX) : 0, y: recording ? min(0, dragY) : 0)
-        .gesture(holdGesture(conv, canNote: canNote, sendMode: sendMode, hasText: hasText))
+        // высокий приоритет: запись начинается в момент касания, интерактивное стекло не задерживает жест
+        .highPriorityGesture(holdGesture(conv, canNote: canNote, sendMode: sendMode, hasText: hasText))
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: sendMode)
         .animation(.spring(response: 0.25, dampingFraction: 0.75), value: phase)
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: videoMode)
@@ -1294,16 +1299,24 @@ struct ChatView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { if modeTip == t { withAnimation(Springs.ios) { modeTip = nil } } }
     }
 
+    /// Вспышка как в Telegram: у фронтальной — белый экран и полная яркость, у основной — фонарик сзади.
     private func setNoteFlash(_ on: Bool) {
         haptic()
         withAnimation(.easeOut(duration: 0.2)) { noteFlash = on }
-        if on {
-            savedBrightness = UIScreen.main.brightness
+        applyFlash(front: cam.isFront)
+    }
+
+    /// Привести вспышку к текущей камере (после включения или переворота).
+    private func applyFlash(front: Bool) {
+        let screen = noteFlash && front
+        if screen {
+            if savedBrightness == nil { savedBrightness = UIScreen.main.brightness }
             UIScreen.main.brightness = 1
         } else if let b = savedBrightness {
             UIScreen.main.brightness = b
             savedBrightness = nil
         }
+        cam.torch(noteFlash && !front)
     }
 
     // MARK: кружок над полем ввода
@@ -1383,7 +1396,7 @@ struct ChatView: View {
             ZStack(alignment: .bottom) {
                 // как в Telegram: чат за кружком размыт; «вспышка» — белый экран
                 Group {
-                    if noteFlash { Color.white } else { Rectangle().fill(.ultraThinMaterial).overlay(Color.black.opacity(0.25)) }
+                    if noteFlash && cam.isFront { Color.white } else { Rectangle().fill(.ultraThinMaterial).overlay(Color.black.opacity(0.25)) }
                 }
                 .ignoresSafeArea()
                 .allowsHitTesting(notePhase != .recording)

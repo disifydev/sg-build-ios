@@ -14,6 +14,8 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
     @Published var problem: String?
     /// запись остановили раньше первого кадра — файла не будет
     @Published var emptyStops = 0
+    /// сейчас снимает фронтальная камера (для вспышки: экран или фонарик)
+    @Published var isFront = true
 
     let session = AVCaptureSession()
     private let videoOut = AVCaptureVideoDataOutput()
@@ -182,6 +184,8 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
             if self.session.canAddInput(input) {
                 self.session.addInput(input)
                 self.front = pos == .front
+                let f = self.front
+                DispatchQueue.main.async { self.isFront = f }
             } else {
                 self.session.addInput(current)
             }
@@ -190,8 +194,19 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
         }
     }
 
+    /// Фонарик основной камеры (у фронтальной его нет — там светит экран).
+    func torch(_ on: Bool) {
+        queue.async {
+            guard let d = self.session.inputs.compactMap({ ($0 as? AVCaptureDeviceInput)?.device }).first(where: { $0.hasMediaType(.video) }),
+                  d.hasTorch, (try? d.lockForConfiguration()) != nil else { return }
+            if on, d.isTorchModeSupported(.on) { try? d.setTorchModeOn(level: 1.0) } else if d.torchMode != .off { d.torchMode = .off }
+            d.unlockForConfiguration()
+        }
+    }
+
     func shutdown() {
         ready = false
+        torch(false)
         dataQueue.async { if self.wantWrite { self.finish() } }
         queue.async { self.session.stopRunning() }
     }
