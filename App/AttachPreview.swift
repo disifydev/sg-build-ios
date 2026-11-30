@@ -1,4 +1,4 @@
-import SwiftUI
+﻿import SwiftUI
 import Photos
 import AVFoundation
 import PencilKit
@@ -341,7 +341,7 @@ struct VideoEditPage: View {
             ZStack(alignment: .topLeading) {
                 Color.black
                 if let player {
-                    PlayerLayerView(player: player)
+                    AttachPlayerView(player: player)
                         .frame(width: frame.width, height: frame.height)
                         .clipped()
                         .overlay {
@@ -477,7 +477,7 @@ extension Notification.Name {
 }
 
 /// Слой плеера, заполняющий рамку (обрезка по центру = выбранный формат кадра).
-struct PlayerLayerView: UIViewRepresentable {
+struct AttachPlayerView: UIViewRepresentable {
     let player: AVPlayer
 
     final class LayerView: UIView {
