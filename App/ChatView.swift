@@ -338,6 +338,13 @@ struct ChatView: View {
         viewer = ViewerState(items: items, start: start)
     }
 
+    /// Прочитано ли наше сообщение: номер сообщения в сети ≤ «прочитано до» диалога (Telegram присылает это сам).
+    static func isRead(_ m: Message, _ conv: Conversation) -> Bool {
+        guard m.isOut, let r = Int(conv.meta?["readOut"] ?? ""), let ext = m.externalId,
+              let no = Int(ext.split(separator: ":").last ?? "") else { return false }
+        return no <= r
+    }
+
     /// Одна «группа» пузырей: та же сторона, тот же автор, не дальше 5 минут, без счёта между ними.
     static func sameGroup(_ a: Message, _ b: Message) -> Bool {
         a.dir == b.dir && a.authorId == b.authorId && abs(b.date.timeIntervalSince(a.date)) < 300
@@ -436,6 +443,7 @@ struct ChatView: View {
                                canUnsend: canUnsend(m, conv),
                                canReact: conv.network == "telegram" || conv.network == "whatsapp",
                                pinned: conv.pins.contains(m.id),
+                               read: Self.isRead(m, conv),
                                isFirst: first,
                                isLast: last,
                                selectMode: selectMode,
@@ -1781,6 +1789,8 @@ struct Bubble: View {
     var canUnsend = false
     var canReact = false
     var pinned = false
+    /// собеседник прочитал (две галочки); иначе — одна «отправлено»
+    var read = false
     /// группа подряд идущих сообщений одной стороны: углы 18/6 и хвостик у последнего
     var isFirst = true
     var isLast = true
@@ -1846,7 +1856,7 @@ struct Bubble: View {
                             .buttonStyle(PressStyle())
                         }
                         .clipShape(RoundedRectangle(cornerRadius: message.body.isEmpty ? 15.5 : 15.5, style: .continuous))
-                        .overlay(alignment: .bottomTrailing) { if mediaOnly { TimeOnMedia(date: message.date, out: out) } }
+                        .overlay(alignment: .bottomTrailing) { if mediaOnly { TimeOnMedia(date: message.date, out: out, read: read) } }
                     }
                     ForEach(Array(atts.enumerated()).filter { visual.count < 2 || !visual.contains($0.offset) }, id: \.offset) { i, a in
                         attachment(a, index: i, out: out, showTime: voiceOnly, timeOnMedia: mediaOnly && i == atts.count - 1, corner: mediaOnly ? 18 : 15.5)
@@ -2009,7 +2019,7 @@ struct Bubble: View {
     private func time(out: Bool) -> some View {
         HStack(spacing: 2.5) {
             Text(Fmt.hm(message.date)).font(Typo.chat(11)).monospacedDigit()
-            if out { DoubleCheck(size: 10).foregroundStyle(Pal.acc) }
+            if out { ReadTicks(read: read, size: 10).foregroundStyle(Pal.acc) }
         }
         .foregroundStyle(out ? CPal.bubOutMeta : CPal.bubInMeta)
     }
@@ -2051,7 +2061,7 @@ struct Bubble: View {
         case "image", "video" where a.round != true:
             Button { onOpenMedia(index) } label: {
                 MediaTile(raw: a.url, video: a.kind == "video", width: Bubble.mediaWidth, corner: corner, aspect: a.aspect, thumb: a.thumb, autoplay: a.kind == "video")
-                    .overlay(alignment: .bottomTrailing) { if timeOnMedia { TimeOnMedia(date: message.date, out: out) } }
+                    .overlay(alignment: .bottomTrailing) { if timeOnMedia { TimeOnMedia(date: message.date, out: out, read: read) } }
             }
             .buttonStyle(PressStyle())
             .accessibilityLabel(a.kind == "video" ? "Видео, смотреть" : "Фото, открыть")

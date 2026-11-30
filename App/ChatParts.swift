@@ -40,10 +40,11 @@ struct TrailingTimeLayout: Layout {
 struct TimeOnMedia: View {
     let date: Date
     var out = false
+    var read = false
     var body: some View {
         HStack(spacing: 3) {
             Text(Fmt.hm(date)).font(Typo.body(11, .medium))
-            if out { DoubleCheck(size: 10) }
+            if out { ReadTicks(read: read, size: 10) }
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 7).frame(height: 20)
