@@ -2036,7 +2036,7 @@ struct Bubble: View {
                     .lineSpacing(2.5)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                if let tr = message.translation, !tr.text.isEmpty, !Self.sameText(tr.text, message.text) {
+                if let tr = message.translation, !tr.text.isEmpty, !Self.sameText(tr.text, message.text ?? "") {
                     VStack(alignment: .leading, spacing: 5) {
                         Rectangle().fill(CPal.separator).frame(height: 0.75)
                         (Text(Image(systemName: "character.bubble")).foregroundColor(Pal.acc) + Text("  " + (out ? "вы написали: " : "") + tr.text))
