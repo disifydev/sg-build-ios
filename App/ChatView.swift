@@ -12,10 +12,15 @@ struct Intent {
     let action: String
     let remind: Bool
     let promise: Bool
+    /// клиент пишет, что уже оплатил: кнопка открывает «Оплатил» с суммой
+    var paid = false
 
     static func of(_ text: String) -> Intent? {
         let t = text.lowercased()
         func has(_ pattern: String) -> Bool { t.range(of: pattern, options: .regularExpression) != nil }
+        if has("оплатил|перев[её]л|перевела|отправил[аи]? (деньги|оплату)|скинул[аи]? (деньги|оплату)|ödedim|ödeme yaptım|gönderdim|i.?ve paid|i paid|sent the money") {
+            return Intent(folderKey: "paid", title: "Пишет, что оплатил(а)", action: "Записать оплату", remind: false, promise: false, paid: true)
+        }
         if has("оплач|переведу|скину деньги|ödeme yap|ödeyece|i.ll pay|will pay") {
             return Intent(folderKey: "later", title: "Обещает оплатить", action: "В «Оплатит позже» + напомнить завтра в 10:00", remind: true, promise: true)
         }
@@ -127,7 +132,7 @@ struct ChatView: View {
     enum NoteFinish { case send, preview, discard }
 
     enum ChatSheet: String, Identifiable {
-        case folder, remind, templates, attach, translate, schedule, scheduled, invoice
+        case folder, remind, templates, attach, translate, schedule, scheduled, invoice, paid
         var id: String { rawValue }
     }
 
@@ -236,6 +241,7 @@ struct ChatView: View {
                     }
                 case .scheduled: ScheduledListSheet(convId: conv.id)
                 case .invoice: InvoiceSheet(convId: conv.id)
+                case .paid: PaidSheet(contactId: contact.id)
                 case .attach:
                     AttachGallerySheet(
                         onSend: { parts, caption, options in
@@ -267,7 +273,8 @@ struct ChatView: View {
                             enqueue(PendingMedia(kind: .file, url: url, name: url.lastPathComponent, mime: "application/pdf"))
                         },
                         onInvoice: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .invoice } },
-                        onTemplate: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .templates } })
+                        onTemplate: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .templates } },
+                        onPaid: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .paid } })
                         .id(conv.id)
                 }
             }
@@ -618,6 +625,17 @@ struct ChatView: View {
                     .buttonStyle(PressStyle())
                     .glassCapsule(interactive: true)
                     .contextMenu {
+                        Button { sheet = .paid } label: { Label("Оплатил — записать сумму", systemImage: "checkmark.circle") }
+                        if promised == nil {
+                            Button { promiseLater(contact) } label: { Label("Оплатит позже", systemImage: "clock") }
+                        }
+                        if store.surveyOn {
+                            let sent = store.surveySent(contact.id)
+                            Button { Task { await store.toggleSurvey(contact.id) } } label: {
+                                Label(sent ? "Снять «Анкета отправлена»" : "Анкета отправлена", systemImage: sent ? "doc.badge.ellipsis" : "doc.text")
+                            }
+                        }
+                        Divider()
                         Button { sheet = .folder } label: { Label("Папка: " + (f?.name ?? "без папки"), systemImage: "folder") }
                         Button { sheet = .remind } label: { Label(rem.map { "Напоминание: " + Fmt.remShort($0.date) } ?? "Напомнить", systemImage: "bell") }
                         if let promised, promised.amount > 0 {
@@ -629,6 +647,11 @@ struct ChatView: View {
             }
             if let pid = conv.pins.first, let pm = store.messages(conv.id).first(where: { $0.id == pid }), !selectMode {
                 pinnedBar(pm, conv)
+            }
+            if let promised, !selectMode {
+                payBar(promised, contact)
+            } else if store.surveyOn, store.surveySent(contact.id), !selectMode {
+                SurveyBadge()
             }
             if let t = chatToast {
                 ChatToast(text: t).padding(.top, 2)
@@ -692,6 +715,33 @@ struct ChatView: View {
         .onTapGesture { haptic(); pinJump = m.id }
         .glassCapsule()
         .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
+    }
+
+    /// «Ждём оплату» под шапкой: сумма и кнопка «Оплатил» — открывает лист с суммой (её можно поправить).
+    private func payBar(_ d: Deal, _ contact: Contact) -> some View {
+        let overdue = store.isOverdue(d)
+        return HStack(spacing: 8) {
+            Image(systemName: "clock").font(.system(size: 13, weight: .semibold)).foregroundStyle(overdue ? Pal.danger : Pal.apricot)
+            Text((overdue ? "Просрочено" : "Ждём оплату") + (d.amount > 0 ? " · " + Fmt.money(d.amount, currency: store.currency) : ""))
+                .font(Typo.chat(12.5, .semibold)).foregroundStyle(CPal.text).lineLimit(1)
+            if store.surveyOn, store.surveySent(contact.id) { SurveyBadge(compact: true) }
+            Spacer(minLength: 0)
+            Button { haptic(); sheet = .paid } label: {
+                Text("Оплатил").font(Typo.chat(13, .semibold)).padding(.horizontal, 12).frame(height: 28).primaryFill(14)
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel("Оплатил — записать сумму")
+        }
+        .padding(.leading, 12).padding(.trailing, 5)
+        .frame(height: 38)
+        .glassCapsule()
+        .transition(.move(edge: .top).combined(with: .opacity))
+    }
+
+    private func promiseLater(_ contact: Contact) {
+        let amount = store.dealDraft[contact.id] ?? 0
+        let body: [String: Any] = ["type": "promise", "contactId": contact.id, "productId": NSNull(), "amount": amount, "remindAt": isoString(RemPreset.tomorrow.date)]
+        Task { await store.perform([body], contactId: contact.id, ok: "В «Оплатит позже», напомню завтра в 10:00") }
     }
 
     /// Метка в шапке: крестик снимает её с клиента (с «Отменить»).
@@ -783,12 +833,26 @@ struct ChatView: View {
                 Text("клиент не увидит").font(Typo.body(12)).foregroundStyle(Pal.fg3)
             }
             HStack(spacing: 8) {
-                Button { Task { await apply(intent, contact) } } label: {
+                Button {
+                    if intent.paid {
+                        store.hideHint(conv.id, lastMessageId: m.id)
+                        sheet = .paid
+                    } else {
+                        Task { await apply(intent, contact) }
+                    }
+                } label: {
                     Text(intent.action).font(Typo.body(13.5, .semibold)).multilineTextAlignment(.center)
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .frame(maxWidth: .infinity, minHeight: 40).primaryFill(14)
                 }
                 .buttonStyle(PressStyle())
+                if intent.promise {
+                    Button { store.hideHint(conv.id, lastMessageId: m.id); sheet = .paid } label: {
+                        Text("Уже оплатил").font(Typo.body(13.5, .semibold)).foregroundStyle(Pal.fg).padding(.horizontal, 12).frame(height: 40).contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressStyle())
+                    .glass(.light, in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+                }
                 Button { withAnimation { store.hideHint(conv.id, lastMessageId: m.id) } } label: {
                     Text("Нет").font(Typo.body(14)).foregroundStyle(Pal.fg).padding(.horizontal, 14).frame(height: 40).contentShape(Rectangle())
                 }

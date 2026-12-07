@@ -528,7 +528,11 @@ func parseISO(_ s: String?) -> Date? {
 func isoString(_ d: Date) -> String { isoFrac.string(from: d) }
 
 /// Метка для показа: «класс:9» → «9 класс», «группа:ЕГЭ» → «ЕГЭ».
+/// Ручная пометка у оплативших: «анкета отправлена». Служебная метка клиента, в списке меток не показывается.
+let surveyTag = "анкета:отправлена"
+
 func tagTitle(_ t: String) -> String {
+    if t == surveyTag { return "Анкета отправлена" }
     if t.hasPrefix("класс:") { return String(t.dropFirst(6)) + " класс" }
     if t.hasPrefix("группа:") { return String(t.dropFirst(7)) }
     return t
@@ -536,6 +540,7 @@ func tagTitle(_ t: String) -> String {
 
 /// Значок служебной метки: класс или группа.
 func tagIcon(_ t: String) -> String? {
+    if t == surveyTag { return "doc.text.fill" }
     if t.hasPrefix("класс:") { return "graduationcap.fill" }
     if t.hasPrefix("группа:") { return "person.3.fill" }
     return nil

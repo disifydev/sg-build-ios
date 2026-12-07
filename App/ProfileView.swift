@@ -151,11 +151,13 @@ struct FoldersView: View {
     @Environment(Store.self) private var store
     /// открыто листом из чатов: закрываем лист, а не переходим по вкладкам
     var onClose: (() -> Void)? = nil
-    private func close() { commitNames(); if let onClose { onClose() } else { store.pop() } }
+    private func close() { editingName = nil; if let onClose { onClose() } else { store.pop() } }
     @State private var names: [String: String] = [:]
     @State private var showLabel = false
     @State private var deleting: Folder?
     @State private var removingLabel: String?
+    /// поле названия, в котором сейчас курсор: ушли из него — название сохраняется
+    @FocusState private var editingName: String?
 
     private func askRemove(_ l: String) {
         let used = store.state.contacts.contains { ($0.tags ?? []).contains(l) }
@@ -200,13 +202,20 @@ struct FoldersView: View {
                                     Circle().fill(Color(css: f.color)).frame(width: 22, height: 22)
                                 }
                                 .disabled(!owner)
-                                TextField("", text: Binding(get: { names[f.id] ?? f.name }, set: { names[f.id] = $0 }))
+                                TextField("", text: Binding(get: { names[f.id] ?? f.name }, set: { names[f.id] = String($0.prefix(60)) }),
+                                          prompt: Text("Название папки").foregroundColor(Pal.fg3))
                                     .font(Typo.body(16)).foregroundStyle(Pal.fg)
                                     .disabled(!owner)
                                     .submitLabel(.done)
-                                    .onSubmit { commit(f) }
+                                    .focused($editingName, equals: f.id)
+                                    .onSubmit { commit(f); editingName = nil }
                                 Text("\(store.state.contacts.filter { $0.folderId == f.id }.count)").font(Typo.body(14)).foregroundStyle(Pal.fg2)
                                 if owner {
+                                    Button { editingName = f.id } label: {
+                                        Image(systemName: "pencil").font(.system(size: 15, weight: .semibold)).frame(width: 30, height: 30)
+                                    }
+                                    .foregroundStyle(editingName == f.id ? Pal.acc : Pal.fg.opacity(0.7))
+                                    .accessibilityLabel("Переименовать «\(f.name)»")
                                     Button { Task { await store.act(["type": "moveFolder", "id": f.id, "dir": -1]) } } label: {
                                         Image(systemName: "chevron.up").font(.system(size: 15, weight: .semibold)).frame(width: 30, height: 30)
                                     }
@@ -220,7 +229,16 @@ struct FoldersView: View {
                             }
                         }
                         if owner {
-                            Button { Task { await store.act(["type": "addFolder", "name": "Новая папка", "color": "#B9A9DE"], ok: "Папка добавлена") } } label: {
+                            Button {
+                                Task {
+                                    let before = Set(store.folders.map(\.id))
+                                    if await store.act(["type": "addFolder", "name": "Новая папка", "color": "#B9A9DE"], ok: "Папка добавлена — впиши название"),
+                                       let added = store.folders.first(where: { !before.contains($0.id) }) {
+                                        names[added.id] = ""
+                                        editingName = added.id
+                                    }
+                                }
+                            } label: {
                                 GroupRow {
                                     Image(systemName: "plus").font(.system(size: 17, weight: .semibold))
                                     Text("Новая папка").font(Typo.body(16, .semibold))
@@ -265,6 +283,11 @@ struct FoldersView: View {
             }
         }
         .screenBackground(store.wall)
+        // название сохраняется, как только ушли из поля (другая строка, «Готово», смахнули лист)
+        .onChange(of: editingName) { old, _ in
+            if let old, let f = store.folders.first(where: { $0.id == old }) { commit(f) }
+        }
+        .onDisappear { commitNames() }
         .sheet(isPresented: $showLabel) { LabelSheet(contactId: nil) }
         .confirmationDialog("Удалить метку «\(removingLabel ?? "")» у всех клиентов?", isPresented: Binding(get: { removingLabel != nil }, set: { if !$0 { removingLabel = nil } }), titleVisibility: .visible) {
             if let l = removingLabel {
@@ -287,8 +310,16 @@ struct FoldersView: View {
     }
 
     private func commit(_ f: Folder) {
-        guard let n = names[f.id]?.trimmingCharacters(in: .whitespaces), !n.isEmpty, n != f.name else { return }
-        Task { await store.act(["type": "updateFolder", "id": f.id, "name": String(n.prefix(60))], ok: "Переименовано") }
+        guard let n = names[f.id]?.trimmingCharacters(in: .whitespaces), !n.isEmpty, n != f.name else {
+            // пустое поле — вернуть прежнее название
+            if names[f.id]?.trimmingCharacters(in: .whitespaces).isEmpty == true { names[f.id] = nil }
+            return
+        }
+        Task {
+            if await store.act(["type": "updateFolder", "id": f.id, "name": String(n.prefix(60))], ok: "Папка «\(n)»") {
+                names[f.id] = nil
+            }
+        }
     }
 
     private func commitNames() {

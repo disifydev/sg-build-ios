@@ -59,8 +59,9 @@ struct AttachGallerySheet: View {
     let onScanned: (URL) -> Void
     let onInvoice: () -> Void
     let onTemplate: () -> Void
+    var onPaid: () -> Void = {}
 
-    enum Tab: String, CaseIterable { case gallery = "Галерея", file = "Файл", invoice = "Счёт", template = "Шаблон" }
+    enum Tab: String, CaseIterable { case gallery = "Галерея", file = "Файл", invoice = "Счёт", paid = "Оплатил", template = "Шаблон" }
 
     @State private var tab: Tab = .gallery
     @State private var status: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -443,6 +444,7 @@ struct AttachGallerySheet: View {
                         haptic()
                         switch t {
                         case .invoice: onInvoice()
+                        case .paid: onPaid()
                         case .template: onTemplate()
                         default: withAnimation(Springs.ios) { tab = t }
                         }
@@ -473,6 +475,7 @@ struct AttachGallerySheet: View {
         case .gallery: return "photo.fill.on.rectangle.fill"
         case .file: return "doc.fill"
         case .invoice: return "rublesign.circle.fill"
+        case .paid: return "checkmark.circle.fill"
         case .template: return "bolt.fill"
         }
     }

@@ -328,6 +328,22 @@ struct ClientView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(RowPressStyle())
+                        if store.surveyOn {
+                            let sent = store.surveySent(c.id)
+                            Button { Task { await store.toggleSurvey(c.id) } } label: {
+                                GroupRow {
+                                    Image(systemName: sent ? "doc.text.fill" : "doc.text").font(.system(size: 16))
+                                        .foregroundStyle(sent ? Pal.mint : Pal.fg2)
+                                    Text("Анкета отправлена").font(Typo.body(16, .semibold)).foregroundStyle(Pal.fg)
+                                    Spacer()
+                                    Image(systemName: sent ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
+                                        .foregroundStyle(sent ? Pal.mint : Pal.fg3)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(RowPressStyle())
+                            .accessibilityLabel(sent ? "Анкета отправлена, нажми, чтобы снять" : "Отметить: анкета отправлена")
+                        }
                         ForEach(deals.suffix(4).reversed()) { d in
                             dealRow(d, contactId: c.id, cur: cur)
                         }

@@ -15,6 +15,9 @@ struct ChatsView: View {
     @State private var deletingMany = false
     /// Системный фильтр: all / unread / waiting (папка — в store.chatFolder).
     @State private var quick = "all"
+    /// переименование папки из полосы (долгое нажатие на папку)
+    @State private var renamingFolder: Folder?
+    @State private var folderName = ""
 
     private func matches(_ c: Conversation, query: String) -> Bool {
         let contact: Contact? = store.contact(c.contactId)
@@ -126,6 +129,17 @@ struct ChatsView: View {
         }
         .sheet(isPresented: $store.chatBatchFolderSheet) {
             BatchFolderSheet(convIds: store.chatSelected)
+        }
+        .alert("Название папки", isPresented: Binding(get: { renamingFolder != nil }, set: { if !$0 { renamingFolder = nil } })) {
+            TextField("Название", text: $folderName)
+            Button("Сохранить") {
+                let n = folderName.trimmingCharacters(in: .whitespaces)
+                if let f = renamingFolder, !n.isEmpty, n != f.name {
+                    Task { await store.act(["type": "updateFolder", "id": f.id, "name": String(n.prefix(60))], ok: "Папка «\(n)»") }
+                }
+                renamingFolder = nil
+            }
+            Button("Отмена", role: .cancel) { renamingFolder = nil }
         }
         .confirmationDialog("Удалить " + ruCount(store.chatSelected.count, "чат", "чата", "чатов") + "?", isPresented: $deletingMany, titleVisibility: .visible) {
             Button("Удалить", role: .destructive) {
@@ -283,6 +297,12 @@ struct ChatsView: View {
                         let n: Int = base.filter { $0.unread > 0 && store.contact($0.contactId)?.folderId == f.id }.count
                         stripChip(f.name, count: n, dot: Color(css: f.color), on: store.chatFolder == f.id) {
                             quick = "all"; store.chatFolder = f.id
+                        }
+                        .contextMenu {
+                            if store.user?.isOwner == true {
+                                Button { folderName = f.name; renamingFolder = f } label: { Label("Переименовать", systemImage: "pencil") }
+                            }
+                            Button { showFolders = true } label: { Label("Изменить папки", systemImage: "folder.badge.gearshape") }
                         }
                         .id(f.id)
                     }
@@ -461,6 +481,12 @@ struct ChatsView: View {
         if conv.unread > 0 {
             Button { store.markRead(conv.id) } label: { Label("Прочитано", systemImage: "checkmark.message") }
         }
+        if store.surveyOn {
+            let sent = store.surveySent(conv.contactId)
+            Button { Task { await store.toggleSurvey(conv.contactId) } } label: {
+                Label(sent ? "Снять «Анкета отправлена»" : "Анкета отправлена", systemImage: sent ? "doc.badge.ellipsis" : "doc.text")
+            }
+        }
         Button { folderSheetFor = conv.contactId } label: { Label("Переложить в папку", systemImage: "folder") }
         if store.canRemoveFromFolder(conv.contactId) {
             let name: String = store.folder(store.contact(conv.contactId)?.folderId)?.name ?? "папки"
@@ -594,6 +620,7 @@ struct ChatRow: View {
                                 .background(Capsule().fill(Pal.acc.opacity(0.12)))
                                 .fixedSize()
                         }
+                        if store.surveyOn, store.surveySent(conv.contactId) { SurveyBadge(compact: true) }
                         Spacer(minLength: 4)
                         if m?.isOut == true {
                             DoubleCheck(size: 11).foregroundStyle(Pal.acc)

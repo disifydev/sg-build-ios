@@ -27,6 +27,89 @@ struct FolderSheet: View {
     }
 }
 
+/// «Оплатил» прямо из чата: сумма (подставляется из «Ждём оплату» или услуги) и одна кнопка.
+struct PaidSheet: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let contactId: String
+    @State private var text = ""
+    @State private var busy = false
+    @FocusState private var focused: Bool
+
+    private var amount: Int { Int(text.filter(\.isNumber)) ?? 0 }
+
+    var body: some View {
+        let c = store.contact(contactId)
+        let promised = store.deals(of: contactId).last { $0.status == "promised" }
+        let cur = store.currency
+        SheetBox(title: "Оплатил", subtitle: promised.map { "Ждём оплату " + Fmt.money($0.amount, currency: cur) + " — закроется" } ?? c.map { store.name($0) }) {
+            HStack(spacing: 8) {
+                TextField("", text: $text, prompt: Text("Сумма").foregroundColor(Pal.fg3))
+                    .keyboardType(.numberPad)
+                    .font(Typo.display(26))
+                    .foregroundStyle(Pal.fg)
+                    .focused($focused)
+                Text(Fmt.symbol(cur)).font(Typo.display(22)).foregroundStyle(Pal.fg2)
+            }
+            .padding(.horizontal, 16).frame(height: 60)
+            .glass(.light, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(.horizontal, 4)
+            let prices: [Int] = Array(Set(store.state.products.map { Int($0.price) }.filter { $0 > 0 })).sorted().prefix(6).map { $0 }
+            if !prices.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(prices, id: \.self) { p in
+                            Chip(text: Fmt.money(Double(p), currency: cur), on: amount == p, height: 32, fontSize: 13) { text = "\(p)" }
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
+                .padding(.top, 6)
+            }
+            Button { save() } label: {
+                Text(amount > 0 ? "Оплатил · " + Fmt.money(Double(amount), currency: cur) : "Оплатил")
+                    .font(Typo.body(17, .semibold)).frame(maxWidth: .infinity).frame(height: 52).primaryFill(18)
+            }
+            .buttonStyle(PressStyle())
+            .disabled(amount <= 0 || busy)
+            .opacity(amount > 0 ? 1 : 0.5)
+            .padding(.horizontal, 4).padding(.top, 10)
+        }
+        .onAppear {
+            if let d = store.dealDraft[contactId] { text = "\(d)" }
+            else if let p = promised, p.amount > 0 { text = "\(Int(p.amount))" }
+            focused = true
+        }
+    }
+
+    private func save() {
+        let a = amount
+        guard a > 0, !busy else { return }
+        busy = true
+        Task {
+            let ok = await store.recordPayment(contactId, amount: a)
+            busy = false
+            if ok { dismiss() }
+        }
+    }
+}
+
+/// Значок «Анкета отправлена» (кабинет Ксении).
+struct SurveyBadge: View {
+    var compact = false
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "doc.text.fill").font(.system(size: compact ? 10 : 11, weight: .semibold))
+            if !compact { Text("Анкета").font(Typo.body(12, .semibold)) }
+        }
+        .foregroundStyle(Pal.mint)
+        .padding(.horizontal, compact ? 5 : 7).frame(height: compact ? 18 : 20)
+        .background(Capsule().fill(Pal.mint.opacity(0.16)))
+        .fixedSize()
+        .accessibilityLabel("Анкета отправлена")
+    }
+}
+
 /// Переложить сразу несколько выбранных чатов (их клиентов) в папку или убрать из папок.
 struct BatchFolderSheet: View {
     @Environment(Store.self) private var store

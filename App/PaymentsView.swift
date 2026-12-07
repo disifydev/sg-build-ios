@@ -164,7 +164,10 @@ struct PaymentRow: View {
                     if let conv { NetBadge(net: conv.network).scaleEffect(0.8).offset(x: 3, y: 3) }
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(store.name(c)).font(Typo.body(17)).foregroundStyle(Pal.fg).lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(store.name(c)).font(Typo.body(17)).foregroundStyle(Pal.fg).lineLimit(1)
+                        if store.surveyOn, store.surveySent(deal.contactId) { SurveyBadge() }
+                    }
                     Text(sub.isEmpty ? Fmt.whenFull(deal.day) : sub).font(Typo.body(13)).foregroundStyle(Pal.fg2).lineLimit(1)
                 }
                 Spacer(minLength: 6)
@@ -178,6 +181,14 @@ struct PaymentRow: View {
         }
         .buttonStyle(RowPressStyle())
         .accessibilityIdentifier("pay-row")
+        .contextMenu {
+            if store.surveyOn {
+                let sent = store.surveySent(deal.contactId)
+                Button { Task { await store.toggleSurvey(deal.contactId) } } label: {
+                    Label(sent ? "Снять «Анкета отправлена»" : "Анкета отправлена", systemImage: sent ? "doc.badge.ellipsis" : "doc.text")
+                }
+            }
+        }
     }
 }
 
@@ -252,7 +263,13 @@ struct PaymentSheet: View {
 
                 VStack(spacing: 0) {
                     if d.status == "paid" {
-                        action(first: true, "Вернуть в «Ждём оплату»", "clock.arrow.circlepath") { Task { await store.markUnpaid(d) } }
+                        if store.surveyOn {
+                            let sent = store.surveySent(d.contactId)
+                            action(first: true, sent ? "Анкета отправлена ✓ — снять" : "Отметить: анкета отправлена", sent ? "doc.text.fill" : "doc.text") {
+                                Task { await store.toggleSurvey(d.contactId) }
+                            }
+                        }
+                        action(first: !store.surveyOn, "Вернуть в «Ждём оплату»", "clock.arrow.circlepath") { Task { await store.markUnpaid(d) } }
                     } else {
                         action(first: true, "Отметить оплаченным", "checkmark.circle") { Task { await store.markPaid(d) } }
                         if let conv {
