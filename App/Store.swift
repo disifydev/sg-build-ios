@@ -137,6 +137,8 @@ final class Store {
     @ObservationIgnored var lastEventAt = Date.distantPast
     /// последняя дельта: следующий за ней «changed» не перечитывает весь кабинет второй раз
     @ObservationIgnored var lastDeltaAt = Date.distantPast
+    /// Пришла дельта — следующий «changed» её пара, его пропускаем. Одиночный «changed» (новый клиент, папки…) — перечитываем всё.
+    @ObservationIgnored var deltaPending = false
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var reloadPending = false
@@ -705,6 +707,7 @@ final class Store {
                 req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                 let (bytes, resp) = try await API.session.bytes(for: req)
                 if (resp as? HTTPURLResponse)?.statusCode == 200 {
+                    deltaPending = false
                     var event = "message"
                     for try await line in bytes.lines {
                         if Task.isCancelled { break }

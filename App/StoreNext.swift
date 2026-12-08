@@ -27,6 +27,7 @@ extension Store {
         case "delta":
             let ids = (obj?["c"] as? [String]) ?? []
             lastDeltaAt = Date()
+            deltaPending = true
             Task { await loadPartial(ids) }
         case "typing":
             guard let c = obj?["c"] as? String else { return }
@@ -39,8 +40,12 @@ extension Store {
             guard let c = obj?["c"] as? String else { return }
             presence[c] = Presence(online: obj?["online"] as? Bool, lastSeen: obj?["lastSeen"] as? String)
         default:
-            // за дельтой сервер всегда шлёт «changed» — диалоги уже обновлены, весь кабинет не перечитываем
-            if data.contains("changed"), Date().timeIntervalSince(lastDeltaAt) > 3 { Task { await loadState() } }
+            // за дельтой сервер всегда шлёт «changed» — диалоги уже обновлены, весь кабинет не перечитываем.
+            // Раньше пропускали любой «changed» в течение 3 с после дельты: на занятом кабинете так терялся
+            // новый чат (новый клиент приходит одиночным «changed») и появлялся только при следующем перечитывании.
+            guard data.contains("changed") else { return }
+            if deltaPending { deltaPending = false; return }
+            Task { await loadState() }
         }
     }
 
