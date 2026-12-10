@@ -90,7 +90,7 @@ def q(params):
 
 def mask(email):
     user, _, dom = email.partition("@")
-    return (user[:1] + "***@" + dom) if dom else "***"
+    return (user[:1] + "***@" + dom[:1] + "***") if dom else "***"
 
 
 def app_id():
