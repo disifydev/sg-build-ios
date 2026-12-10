@@ -6,7 +6,7 @@ name: Build
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "tools/**"]
+    paths-ignore: ["**.md", "tools/**", ".github/workflows/testflight-testers.yml"]
   workflow_dispatch:
     inputs:
       upload:
@@ -280,8 +280,10 @@ jobs:
           P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
           PROFILES_TGZ: ${{ secrets.PROFILES_TGZ }}
         run: |
-          set -e
+          set -e +x
+          umask 077
           KC="$RUNNER_TEMP/sign.keychain-db"; KP=$(uuidgen)
+          echo "::add-mask::$KP"
           security create-keychain -p "$KP" "$KC"
           security set-keychain-settings -lut 3600 "$KC"
           security unlock-keychain -p "$KP" "$KC"
@@ -344,3 +346,10 @@ jobs:
           set -o pipefail
           xcrun altool --upload-app -f build/export/*.ipa -t ios \
             --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" --show-progress 2>&1 | tail -25
+
+      # ключи и сертификат не оставляем на раннере
+      - name: Уборка ключей
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/sign.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/dist.p12" "$HOME/.appstoreconnect/private_keys/"*.p8

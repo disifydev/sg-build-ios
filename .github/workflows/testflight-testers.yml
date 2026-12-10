@@ -1,0 +1,65 @@
+# TestFlight-тестеры Sguardo через App Store Connect API (ключ из секретов, ничего секретного не печатается).
+# Репозиторий публичный: почты в логе маскируются.
+name: TestFlight testers
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "list — группы и тестеры (проверка прав), add — добавить тестера"
+        type: choice
+        options: [list, add]
+        default: list
+      email:
+        description: "Почта тестера (для add)"
+        required: false
+      first_name:
+        description: "Имя"
+        required: false
+      last_name:
+        description: "Фамилия"
+        required: false
+      group_name:
+        description: "Группа TestFlight (пусто = внутренняя группа Sguardo)"
+        required: false
+        default: ""
+      invite:
+        description: "Для внутренней группы: пригласить в команду App Store Connect (роль MARKETING), если ещё не там"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  testers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools
+      - name: Маскировка почты
+        env:
+          EMAIL: ${{ inputs.email }}
+        run: |
+          [ -n "$EMAIL" ] && echo "::add-mask::$EMAIL" || true
+      - run: pip install -q "pyjwt[crypto]"
+      - name: App Store Connect
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_B64: ${{ secrets.ASC_KEY_P8_B64 }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+          ACTION: ${{ inputs.action }}
+          EMAIL: ${{ inputs.email }}
+          FIRST: ${{ inputs.first_name }}
+          LAST: ${{ inputs.last_name }}
+          GROUP: ${{ inputs.group_name }}
+          INVITE: ${{ inputs.invite }}
+        run: |
+          if [ "$ACTION" = add ]; then
+            python3 tools/asc_testers.py add "$EMAIL" "$FIRST" "$LAST" "$GROUP" $([ "$INVITE" = true ] && echo --invite)
+          else
+            python3 tools/asc_testers.py list
+          fi
