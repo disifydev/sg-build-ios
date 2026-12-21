@@ -113,11 +113,11 @@ struct RowIcon: View {
     let system: String
     let color: Color
     var body: some View {
-        Image(icon: system)
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(.white)
+        // все строки — одна тонкая линия без цветных плиток; цвет оставлен в параметрах для мест, где он нужен
+        Image(icon: Image.outline(system))
+            .font(.system(size: 20))
+            .foregroundStyle(Pal.fg)
             .frame(width: 30, height: 30)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(color))
     }
 }
 

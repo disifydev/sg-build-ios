@@ -49,7 +49,7 @@ struct PaymentsView: View {
                     .padding(.top, 16)
                 if groups.isEmpty {
                     VStack(spacing: 8) {
-                        Image(icon: "creditcard").font(.system(size: 30)).foregroundStyle(Pal.fg3)
+                        EyeView(size: 120)
                         Text(filter == "all" ? "Платежей пока нет" : "Здесь пусто").font(Typo.body(17, .semibold)).foregroundStyle(Pal.fg)
                         Text("Выставьте счёт из чата (скрепка → «Счёт») или запишите оплату кнопкой «+».")
                             .font(Typo.body(15)).foregroundStyle(Pal.fg2).multilineTextAlignment(.center)
@@ -138,7 +138,10 @@ struct PaymentsView: View {
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Color(hex: 0x134A4F)))
+            .background {
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(hex: 0x1D6A6F), Color(hex: 0x103F44)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
         }
         .buttonStyle(PressStyle())
         .padding(.top, 8)

@@ -6,6 +6,13 @@ extension Image {
     init(icon: String) {
         if IconNames.all.contains(icon) { self.init("i." + icon) } else { self.init(systemName: icon) }
     }
+
+    /// Тот же значок линией, если она есть в наборе.
+    static func outline(_ icon: String) -> String {
+        guard icon.hasSuffix(".fill") else { return icon }
+        let line = String(icon.dropLast(5))
+        return IconNames.all.contains(line) ? line : icon
+    }
 }
 
 extension Label where Title == Text, Icon == Image {
