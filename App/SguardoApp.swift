@@ -47,6 +47,7 @@ struct SguardoApp: App {
 
 struct RootView: View {
     @Environment(Store.self) private var store
+    @State private var splash = SplashView.wanted
     private var aiBinding: Binding<Bool> {
         Binding(get: { store.aiAsking }, set: { if !$0, store.aiContinuation != nil { store.answerAI(false) } })
     }
@@ -56,11 +57,7 @@ struct RootView: View {
             Pal.page.ignoresSafeArea()
             switch store.phase {
             case .launching:
-                ZStack {
-                    WallpaperView(wall: store.wall)
-                    ProgressView().tint(Pal.fg)
-                }
-                .transition(.opacity)
+                Color.clear
             case .login:
                 LoginView()
                     .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 1.04))))
@@ -70,6 +67,9 @@ struct RootView: View {
             }
             if store.locked && store.phase == .ready {
                 LockView().transition(.opacity).zIndex(5)
+            }
+            if splash {
+                SplashView(ready: store.phase != .launching) { splash = false }.zIndex(8)
             }
             ToastView().zIndex(10)
         }
@@ -99,21 +99,21 @@ struct MainView: View {
         return TabView(selection: $store.tab) {
             SwiftUI.Tab(value: Tab.summary) {
                 NavigationStack(path: $store.summaryPath) { SummaryView().destinations() }
-            } label: { Image(systemName: "square.grid.2x2").accessibilityLabel("Сводка") }
+            } label: { Image(icon: store.tab == .summary ? "square.grid.2x2.fill" : "square.grid.2x2").accessibilityLabel("Сводка") }
             SwiftUI.Tab(value: Tab.chats) {
                 NavigationStack(path: $store.chatsPath) { ChatsView().destinations() }
-            } label: { Image(systemName: "bubble.left").accessibilityLabel("Чаты") }
+            } label: { Image(icon: store.tab == .chats ? "bubble.left.fill" : "bubble.left").accessibilityLabel("Чаты") }
             .badge(store.totalUnread)
             SwiftUI.Tab(value: Tab.schedule) {
                 NavigationStack(path: $store.schedulePath) { ScheduleView(root: true).destinations() }
-            } label: { Image(systemName: "calendar").accessibilityLabel("Расписание") }
+            } label: { Image(icon: store.tab == .schedule ? "calendar.fill" : "calendar").accessibilityLabel("Расписание") }
             SwiftUI.Tab(value: Tab.payments) {
                 NavigationStack(path: $store.paymentsPath) { PaymentsView().destinations() }
-            } label: { Image(systemName: "creditcard").accessibilityLabel("Оплаты") }
+            } label: { Image(icon: store.tab == .payments ? "creditcard.fill" : "creditcard").accessibilityLabel("Оплаты") }
             // роль .search даёт системный отдельный круг справа от капсулы; поиска внутри нет
             SwiftUI.Tab(value: Tab.profile, role: .search) {
                 NavigationStack(path: $store.profilePath) { ProfileView().destinations() }
-            } label: { Image(systemName: "ellipsis").accessibilityLabel("Ещё") }
+            } label: { Image(icon: "ellipsis").accessibilityLabel("Ещё") }
         }
         .tint(Pal.acc)
         .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -123,20 +123,20 @@ struct MainView: View {
         @Bindable var store = store
         return TabView(selection: $store.tab) {
             NavigationStack(path: $store.summaryPath) { SummaryView().destinations() }
-                .tabItem { Label("Сводка", systemImage: "square.grid.2x2.fill") }
+                .tabItem { Label("Сводка", icon: "square.grid.2x2.fill") }
                 .tag(Tab.summary)
             NavigationStack(path: $store.chatsPath) { ChatsView().destinations() }
-                .tabItem { Label("Чаты", systemImage: "bubble.left.fill") }
+                .tabItem { Label("Чаты", icon: "bubble.left.fill") }
                 .badge(store.totalUnread)
                 .tag(Tab.chats)
             NavigationStack(path: $store.schedulePath) { ScheduleView(root: true).destinations() }
-                .tabItem { Label("Расписание", systemImage: "calendar") }
+                .tabItem { Label("Расписание", icon: "calendar") }
                 .tag(Tab.schedule)
             NavigationStack(path: $store.paymentsPath) { PaymentsView().destinations() }
-                .tabItem { Label("Оплаты", systemImage: "creditcard.fill") }
+                .tabItem { Label("Оплаты", icon: "creditcard.fill") }
                 .tag(Tab.payments)
             NavigationStack(path: $store.profilePath) { ProfileView().destinations() }
-                .tabItem { Label("Ещё", systemImage: "ellipsis.circle.fill") }
+                .tabItem { Label("Ещё", icon: "ellipsis.circle.fill") }
                 .tag(Tab.profile)
         }
         .tint(Pal.acc)
@@ -182,7 +182,7 @@ struct ToastView: View {
             Spacer()
             if let t = store.toast {
                 HStack(spacing: 8) {
-                    Image(systemName: t.ok ? "checkmark" : "xmark")
+                    Image(icon: t.ok ? "checkmark" : "xmark")
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(t.ok ? Pal.mint : Pal.danger)
                     Text(t.text).font(Typo.body(14)).foregroundStyle(Pal.fg).multilineTextAlignment(.leading)
@@ -220,15 +220,16 @@ struct LockView: View {
 
     var body: some View {
         ZStack {
-            WallpaperView(wall: store.wall)
+            Aurora(wall: .lavender)
             VStack(spacing: 18) {
-                Image("BrandIcon").resizable().frame(width: 84, height: 84).clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                // пока кабинет закрыт, глаз спит; Face ID его будит
+                EyeView(size: 190, look: .zero, closed: !busy)
                 Text("Sguardo").font(Typo.display(26)).foregroundStyle(Pal.fg)
                 if let message {
                     Text(message).font(Typo.body(14)).foregroundStyle(Pal.fg2).multilineTextAlignment(.center).padding(.horizontal, 30)
                 }
                 Button { unlock() } label: {
-                    Label("Войти по Face ID", systemImage: "faceid").font(Typo.body(16, .semibold))
+                    Label("Войти по Face ID", icon: "faceid").font(Typo.body(16, .semibold))
                         .frame(maxWidth: 260).frame(height: 52).primaryFill()
                 }
                 .buttonStyle(PressStyle())

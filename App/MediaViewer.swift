@@ -86,7 +86,7 @@ struct RemoteImage: View {
                 Color.clear
             } else if failed {
                 VStack(spacing: 6) {
-                    Image(systemName: "photo").font(.system(size: 24))
+                    Image(icon: "photo").font(.system(size: 24))
                     Text("не загрузилось").font(Typo.body(12))
                 }
                 .foregroundStyle(Color.white.opacity(0.7))
@@ -263,7 +263,7 @@ struct MediaViewer: View {
 
     private func pill(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: icon).font(Typo.chat(14, .semibold)).lineLimit(1).fixedSize()
+            Label(title, icon: icon).font(Typo.chat(14, .semibold)).lineLimit(1).fixedSize()
                 .foregroundStyle(.white).padding(.horizontal, 13).frame(height: 44)
         }
         .buttonStyle(PressStyle())
@@ -283,7 +283,7 @@ struct MediaViewer: View {
                             ZStack {
                                 if item.isVideo {
                                     Color.white.opacity(0.12)
-                                    Image(systemName: "play.fill").font(.system(size: 11)).foregroundStyle(.white)
+                                    Image(icon: "play.fill").font(.system(size: 11)).foregroundStyle(.white)
                                 } else {
                                     RemoteImage(raw: item.raw, quiet: true)
                                 }
@@ -392,7 +392,7 @@ private struct ZoomPage: View {
                 ZoomableImage(image: image, zoomed: $zoomed)
             } else if failed {
                 VStack(spacing: 8) {
-                    Image(systemName: "photo").font(.system(size: 34))
+                    Image(icon: "photo").font(.system(size: 34))
                     Text("Фото не загрузилось").font(Typo.body(15))
                 }
                 .foregroundStyle(Color.white.opacity(0.7))
@@ -464,7 +464,7 @@ private struct VideoPage: View {
                     .clipShape(item.round ? AnyShape(Circle()) : AnyShape(Rectangle()))
                 if !playing {
                     Button { toggle() } label: {
-                        Image(systemName: "play.fill").font(.system(size: 26)).foregroundStyle(.white)
+                        Image(icon: "play.fill").font(.system(size: 26)).foregroundStyle(.white)
                             .frame(width: 68, height: 68)
                     }
                     .glass(.dark, in: Circle(), interactive: true)
@@ -494,7 +494,7 @@ private struct VideoPage: View {
     private var bar: some View {
         HStack(spacing: 10) {
             Button { toggle() } label: {
-                Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 15, weight: .semibold)).frame(width: 30, height: 30)
+                Image(icon: playing ? "pause.fill" : "play.fill").font(.system(size: 15, weight: .semibold)).frame(width: 30, height: 30)
             }
             .accessibilityLabel(playing ? "Пауза" : "Воспроизвести")
             Text(fmt(scrubbing ? scrubTime : clock.time)).font(Typo.chat(12, .medium)).monospacedDigit()
@@ -518,7 +518,7 @@ private struct VideoPage: View {
             }
             .accessibilityLabel("Скорость")
             Button { muted.toggle(); player?.isMuted = muted } label: {
-                Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.system(size: 14, weight: .semibold)).frame(width: 30, height: 30)
+                Image(icon: muted ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.system(size: 14, weight: .semibold)).frame(width: 30, height: 30)
             }
             .accessibilityLabel(muted ? "Включить звук" : "Выключить звук")
         }

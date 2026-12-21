@@ -85,10 +85,10 @@ struct ClientsView: View {
         VStack(spacing: 0) {
             ScreenHeader(title: "Клиенты")
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(Pal.fg2)
+                Image(icon: "magnifyingglass").font(.system(size: 16)).foregroundStyle(Pal.fg2)
                 TextField("", text: $q, prompt: Text("Поиск").foregroundColor(Pal.fg2))
                     .font(Typo.body(17)).textInputAutocapitalization(.never).autocorrectionDisabled()
-                if !q.isEmpty { Button { q = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Pal.fg3) } }
+                if !q.isEmpty { Button { q = "" } label: { Image(icon: "xmark.circle.fill").foregroundStyle(Pal.fg3) } }
             }
             .padding(.horizontal, 14).frame(height: 44)
             .glassCapsule()
@@ -144,7 +144,7 @@ struct ClientsView: View {
                     Text(sub).font(Typo.body(13)).foregroundStyle(Pal.fg2).lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Pal.fg3)
+                Image(icon: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Pal.fg3)
             }
             .padding(.vertical, 4)
             .contentShape(Rectangle())
@@ -225,7 +225,7 @@ struct TemplatesView: View {
                                             Text(t.text).font(Typo.body(15)).foregroundStyle(Pal.fg2).lineLimit(2)
                                         }
                                         Spacer(minLength: 4)
-                                        Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Pal.fg3)
+                                        Image(icon: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Pal.fg3)
                                     }
                                     .padding(.vertical, 6)
                                     .contentShape(Rectangle())
@@ -284,7 +284,7 @@ struct TemplateEditSheet: View {
             .navigationTitle(template == nil ? "Новый шаблон" : "Шаблон")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { Image(systemName: "xmark") } }
+                ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { Image(icon: "xmark") } }
             }
         }
         .presentationDetents([.large])
@@ -483,7 +483,7 @@ struct PrivacyView: View {
                         if let list = sessions, !list.isEmpty {
                             ForEach(Array(list.enumerated()), id: \.element.id) { i, s in
                                 GroupRow(first: i == 0, sep: 52) {
-                                    Image(systemName: icon(s)).font(.system(size: 18)).foregroundStyle(Pal.fg2).frame(width: 22)
+                                    Image(icon: icon(s)).font(.system(size: 18)).foregroundStyle(Pal.fg2).frame(width: 22)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(s.device ?? "Устройство").foregroundStyle(Pal.fg).lineLimit(1)
                                         Text(s.current == true ? "Это устройство" : (parseISO(s.lastSeenAt).map { Fmt.when($0) } ?? "")).font(Typo.body(13)).foregroundStyle(Pal.fg2)
@@ -497,7 +497,7 @@ struct PrivacyView: View {
                             }
                         } else {
                             GroupRow(first: true, sep: 52) {
-                                Image(systemName: "iphone").font(.system(size: 18)).foregroundStyle(Pal.fg2).frame(width: 22)
+                                Image(icon: "iphone").font(.system(size: 18)).foregroundStyle(Pal.fg2).frame(width: 22)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(UIDevice.current.name).foregroundStyle(Pal.fg)
                                     Text("Это устройство").font(Typo.body(13)).foregroundStyle(Pal.fg2)

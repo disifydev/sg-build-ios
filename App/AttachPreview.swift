@@ -73,7 +73,7 @@ struct AttachPreview: View {
     private var topBar: some View {
         HStack {
             Button { haptic(); onClose() } label: {
-                Image(systemName: drawingVideo ? "xmark" : "chevron.left").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                Image(icon: drawingVideo ? "xmark" : "chevron.left").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: 44, height: 44).contentShape(Circle())
             }
             .glass(.light, in: Circle(), interactive: true)
@@ -144,7 +144,7 @@ struct AttachPreview: View {
             HStack(alignment: .bottom, spacing: 8) {
                 if onlyPicked {
                     Button { haptic(); onClose() } label: {
-                        Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                        Image(icon: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
                             .frame(width: 44, height: 44).contentShape(Circle())
                     }
                     .glass(.light, in: Circle(), interactive: true)
@@ -189,7 +189,7 @@ struct AttachPreview: View {
                             haptic()
                             withAnimation(Springs.ios) { edit.wrappedValue.aspect = a.value; edit.wrappedValue.drawing = nil; drawings[item.id] = nil }
                         } label: {
-                            if edit.wrappedValue.aspect == a.value { Label(a.title, systemImage: "checkmark") } else { Text(a.title) }
+                            if edit.wrappedValue.aspect == a.value { Label(a.title, icon: "checkmark") } else { Text(a.title) }
                         }
                     }
                 } label: {
@@ -213,7 +213,7 @@ struct AttachPreview: View {
 
     private func toolLabel(_ icon: String, _ title: String) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: icon).font(.system(size: 14, weight: .semibold))
+            Image(icon: icon).font(.system(size: 14, weight: .semibold))
             Text(title).font(Typo.chat(14, .semibold)).lineLimit(1)
         }
         .foregroundStyle(.white)
@@ -353,7 +353,7 @@ struct VideoEditPage: View {
                         }
                         .overlay {
                             if !playing && !drawingMode {
-                                Image(systemName: "play.fill").font(.system(size: 30)).foregroundStyle(.white)
+                                Image(icon: "play.fill").font(.system(size: 30)).foregroundStyle(.white)
                                     .frame(width: 64, height: 64).glass(.light, in: Circle())
                                     .allowsHitTesting(false)
                             }
@@ -596,7 +596,7 @@ struct TrimBar: View {
     private func grip(left: Bool) -> some View {
         ZStack {
             RoundedRectangle(cornerRadius: 6).fill(Color.white)
-            Image(systemName: left ? "chevron.compact.left" : "chevron.compact.right").font(.system(size: 14, weight: .bold)).foregroundStyle(.black)
+            Image(icon: left ? "chevron.compact.left" : "chevron.compact.right").font(.system(size: 14, weight: .bold)).foregroundStyle(.black)
         }
         .frame(width: handle, height: 48)
         .contentShape(Rectangle().inset(by: -12))
@@ -703,7 +703,7 @@ struct CropEditor: View {
                     Button("Отмена") { haptic(); onDone(nil) }.font(Typo.chat(16, .semibold)).foregroundStyle(.white)
                     Spacer()
                     Button { haptic(); rotate() } label: {
-                        Image(systemName: "rotate.left").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44)
+                        Image(icon: "rotate.left").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44)
                     }
                     .glass(.light, in: Circle(), interactive: true)
                     .accessibilityLabel("Повернуть")

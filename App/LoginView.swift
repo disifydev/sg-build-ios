@@ -15,7 +15,7 @@ struct LoginView: View {
 
     var body: some View {
         ZStack {
-            Aurora()
+            Aurora(wall: .lavender)
             if step == 0 {
                 emailStep.transition(.asymmetric(insertion: .move(edge: .leading).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
             } else {
@@ -34,16 +34,14 @@ struct LoginView: View {
     private var emailStep: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 40)
-            Image("BrandIcon")
-                .resizable()
-                .frame(width: 104, height: 104)
-                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                .shadow(color: Pal.acc.opacity(0.3), radius: 18, y: 14)
+            // смотрит на поле, которое заполняют, а при вводе пароля закрывается
+            EyeView(size: focus == nil ? 220 : 150, look: focus == .email ? CGPoint(x: -0.15, y: 0.8) : nil, closed: focus == .pass)
+                .animation(.spring(response: 0.45, dampingFraction: 0.82), value: focus)
             Text("Sguardo")
                 .font(Typo.display(34))
                 .tracking(-1)
                 .foregroundStyle(Pal.fg)
-                .padding(.top, 24)
+                .padding(.top, 6)
             Text("Все переписки с клиентами — в одном месте")
                 .font(Typo.body(16))
                 .foregroundStyle(Pal.fg2)
@@ -161,7 +159,7 @@ struct LoginView: View {
     @ViewBuilder
     private func field(icon: String, placeholder: String, text: Binding<String>, secure: Bool) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 18)).foregroundStyle(Pal.fg.opacity(0.75)).frame(width: 22)
+            Image(icon: icon).font(.system(size: 18)).foregroundStyle(Pal.fg.opacity(0.75)).frame(width: 22)
             Group {
                 if secure {
                     SecureField("", text: text, prompt: Text(placeholder).foregroundColor(Pal.fg3))

@@ -104,7 +104,7 @@ struct ScheduleView: View {
                                     .transition(.scale(scale: 0.8).combined(with: .opacity))
                             }
                             Button { haptic(); adding = NewSlot(at: nil) } label: {
-                                Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(Pal.onAcc)
+                                Image(icon: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(Pal.onAcc)
                                     .frame(width: 44, height: 44).background(Circle().fill(Pal.acc)).contentShape(Circle())
                             }
                             .buttonStyle(PressStyle())
@@ -334,7 +334,7 @@ struct DayTimeline: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 5) {
                         Text(store.lessonName(l)).font(Typo.body(15, .semibold)).foregroundStyle(Pal.fg).lineLimit(1)
-                        if l.seriesId != nil { Image(systemName: "repeat").font(.system(size: 10, weight: .semibold)).foregroundStyle(Pal.fg2) }
+                        if l.seriesId != nil { Image(icon: "repeat").font(.system(size: 10, weight: .semibold)).foregroundStyle(Pal.fg2) }
                         if short { Text(Fmt.hm(l.start)).font(Typo.body(12)).foregroundStyle(Pal.fg2).monospacedDigit() }
                     }
                     if !short {
@@ -691,7 +691,7 @@ struct ListsView: View {
                                     Circle().fill(Color(css: s.color)).frame(width: 14, height: 14).padding(.horizontal, 8)
                                     Text(s.name).foregroundStyle(Pal.fg)
                                     Spacer()
-                                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
+                                    Image(icon: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
                                 }
                                 .contentShape(Rectangle())
                             }
@@ -699,7 +699,7 @@ struct ListsView: View {
                         }
                         Button { edit = EditItem(kind: "subject", old: nil) } label: {
                             GroupRow(first: store.subjects.isEmpty) {
-                                Image(systemName: "plus").font(.system(size: 17, weight: .semibold))
+                                Image(icon: "plus").font(.system(size: 17, weight: .semibold))
                                 Text("Новый тип встречи").font(Typo.body(16, .semibold))
                                 Spacer()
                             }
@@ -733,7 +733,7 @@ struct ListsView: View {
                             Text(kind == "class" ? classTitle(k) : k).foregroundStyle(Pal.fg)
                             Spacer()
                             Text(ruCount(n, "ученик", "ученика", "учеников")).font(Typo.body(13)).foregroundStyle(Pal.fg2)
-                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
+                            Image(icon: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
                         }
                         .contentShape(Rectangle())
                     }
@@ -742,7 +742,7 @@ struct ListsView: View {
                 if let add {
                     Button { edit = EditItem(kind: kind, old: nil) } label: {
                         GroupRow(first: items.isEmpty) {
-                            Image(systemName: "plus").font(.system(size: 17, weight: .semibold))
+                            Image(icon: "plus").font(.system(size: 17, weight: .semibold))
                             Text(add).font(Typo.body(16, .semibold))
                             Spacer()
                         }
@@ -886,7 +886,7 @@ struct StaffView: View {
                         if owner {
                             Button { invite = true } label: {
                                 GroupRow(first: store.state.team.isEmpty) {
-                                    Image(systemName: "person.badge.plus").font(.system(size: 17, weight: .semibold))
+                                    Image(icon: "person.badge.plus").font(.system(size: 17, weight: .semibold))
                                     Text("Пригласить сотрудника").font(Typo.body(16, .semibold))
                                     Spacer()
                                 }

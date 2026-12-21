@@ -205,7 +205,7 @@ struct ClientMaterials: View {
                                     RowIcon(system: "video.circle.fill", color: Pal.lav)
                                     Text("Кружок").font(Typo.body(15, .medium)).foregroundStyle(Pal.fg)
                                     Spacer(minLength: 0)
-                                    Image(systemName: "play.fill").font(.system(size: 13)).foregroundStyle(Pal.fg2)
+                                    Image(icon: "play.fill").font(.system(size: 13)).foregroundStyle(Pal.fg2)
                                 }
                                 .padding(.horizontal, 14).frame(height: 52)
                                 .contentShape(Rectangle())

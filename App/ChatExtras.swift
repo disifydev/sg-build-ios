@@ -24,7 +24,7 @@ struct LinkPreviewCard: View {
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 4) {
-                                Image(systemName: "link").font(.system(size: 10, weight: .bold))
+                                Image(icon: "link").font(.system(size: 10, weight: .bold))
                                 Text(p.site ?? url.host ?? "").font(Typo.body(12, .semibold)).lineLimit(1)
                             }
                             .foregroundStyle(Pal.acc)
@@ -69,7 +69,7 @@ struct DraftLinkBar: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Pal.acc.opacity(0.12))
                 if let img = preview?.image, !img.isEmpty { RemoteImage(raw: img, quiet: true) }
                 else if busy { ProgressView().controlSize(.small) }
-                else { Image(systemName: "link").font(.system(size: 15, weight: .semibold)).foregroundStyle(Pal.acc) }
+                else { Image(icon: "link").font(.system(size: 15, weight: .semibold)).foregroundStyle(Pal.acc) }
             }
             .frame(width: 40, height: 40)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -79,7 +79,7 @@ struct DraftLinkBar: View {
             }
             Spacer(minLength: 0)
             Button(action: onHide) {
-                Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Pal.fg).frame(width: 36, height: 44).contentShape(Rectangle())
+                Image(icon: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Pal.fg).frame(width: 36, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("Скрыть превью")
         }
@@ -165,7 +165,7 @@ struct ScheduledListSheet: View {
             ForEach(items) { s in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
-                        Image(systemName: s.status == "failed" ? "exclamationmark.circle.fill" : "clock")
+                        Image(icon: s.status == "failed" ? "exclamationmark.circle.fill" : "clock")
                         Text(Fmt.whenFull(s.date))
                         if s.status == "failed" { Text("· не отправлено") }
                     }
@@ -196,7 +196,7 @@ struct HeaderTyping: View {
     var body: some View {
         HStack(spacing: 3) {
             if kind == "recording" {
-                Image(systemName: "mic.fill").font(.system(size: 9, weight: .semibold))
+                Image(icon: "mic.fill").font(.system(size: 9, weight: .semibold))
             }
             Text(kind == "recording" ? "записывает голосовое" : "печатает")
                 .font(Typo.body(11, .medium))
@@ -283,7 +283,7 @@ struct ScrollDownButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "chevron.down").font(.system(size: 17, weight: .semibold)).foregroundStyle(CPal.text)
+            Image(icon: "chevron.down").font(.system(size: 17, weight: .semibold)).foregroundStyle(CPal.text)
                 .frame(width: 44, height: 44).contentShape(Circle())
         }
         .buttonStyle(PressStyle())
@@ -331,7 +331,7 @@ struct TranslateStatus: View {
                 ProgressView().controlSize(.mini)
                 Text("Перевожу…").font(Typo.chat(13, .medium)).foregroundStyle(CPal.text2)
             case .failed(let why):
-                Image(systemName: "character.bubble").font(.system(size: 13)).foregroundStyle(Pal.danger)
+                Image(icon: "character.bubble").font(.system(size: 13)).foregroundStyle(Pal.danger)
                 Text("Перевод не получился: " + why).font(Typo.chat(12.5)).foregroundStyle(CPal.text).lineLimit(2)
                 Button("Повторить", action: retry).font(Typo.chat(13, .semibold)).foregroundStyle(Pal.acc).buttonStyle(PressStyle())
             }

@@ -20,7 +20,7 @@ struct FolderSheet: View {
                     guard c?.folderId != f.id else { return }
                     Task { await store.perform([["type": "move", "contactId": contactId, "folderId": f.id]], contactId: contactId, ok: "Папка «\(f.name)»") }
                 }) {
-                    if c?.folderId == f.id { Image(systemName: "checkmark").foregroundStyle(Pal.acc) }
+                    if c?.folderId == f.id { Image(icon: "checkmark").foregroundStyle(Pal.acc) }
                 }
             }
         }
@@ -99,7 +99,7 @@ struct SurveyBadge: View {
     var compact = false
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: "doc.text.fill").font(.system(size: compact ? 10 : 11, weight: .semibold))
+            Image(icon: "doc.text.fill").font(.system(size: compact ? 10 : 11, weight: .semibold))
             if !compact { Text("Анкета").font(Typo.body(12, .semibold)) }
         }
         .foregroundStyle(Pal.mint)
@@ -221,10 +221,10 @@ struct TemplatesSheet: View {
                 }
                 .buttonStyle(PressStyle())
                 .contextMenu {
-                    Button { editing = t } label: { Label("Изменить", systemImage: "pencil") }
+                    Button { editing = t } label: { Label("Изменить", icon: "pencil") }
                     Button(role: .destructive) {
                         Task { await store.act(["type": "removeTemplate", "id": t.id], ok: "Шаблон удалён") }
-                    } label: { Label("Удалить", systemImage: "trash") }
+                    } label: { Label("Удалить", icon: "trash") }
                 }
             }
             SheetOption(icon: "plus", title: "Новый шаблон", action: { creating = true })
@@ -268,7 +268,7 @@ struct WriteSheet: View {
                 SheetOption(icon: "circle.fill", iconColor: n.color, title: "\(n.name) — в Sguardo", subtitle: c?.handle ?? c?.name, action: {
                     dismiss()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { store.open(.chat(conv.id)) }
-                }) { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3) }
+                }) { Image(icon: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3) }
             }
             if let phone, convs.contains(where: { $0.network == "whatsapp" }) || c?.phone != nil {
                 SheetOption(icon: "arrow.up.right.square", title: "Открыть в WhatsApp", subtitle: phone, action: {
@@ -283,7 +283,7 @@ struct WriteSheet: View {
                     if let u = URL(string: "mailto:" + email) { openURL(u) }
                 }) {
                     Button { UIPasteboard.general.string = email; store.show("Скопировано") } label: {
-                        Image(systemName: "doc.on.doc").font(.system(size: 15)).foregroundStyle(Pal.fg2).frame(width: 36, height: 36)
+                        Image(icon: "doc.on.doc").font(.system(size: 15)).foregroundStyle(Pal.fg2).frame(width: 36, height: 36)
                     }
                 }
             }

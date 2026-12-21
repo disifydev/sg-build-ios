@@ -28,7 +28,7 @@ struct DocumentViewer: View {
                     .ignoresSafeArea(edges: .bottom)
             } else if failed {
                 VStack(spacing: 10) {
-                    Image(systemName: "doc.badge.exclamationmark").font(.system(size: 34)).foregroundStyle(CPal.text3)
+                    Image(icon: "doc.badge.exclamationmark").font(.system(size: 34)).foregroundStyle(CPal.text3)
                     Text("Не удалось открыть документ").font(Typo.chat(15, .medium)).foregroundStyle(CPal.text2)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -39,14 +39,14 @@ struct DocumentViewer: View {
             ZStack {
                 HStack {
                     Button { dismiss() } label: {
-                        Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(CPal.text)
+                        Image(icon: "xmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(CPal.text)
                             .frame(width: 44, height: 44).contentShape(Circle())
                     }
                     .glass(.light, in: Circle(), interactive: true)
                     .accessibilityLabel("Закрыть документ")
                     Spacer()
                     Button { share = true } label: {
-                        Image(systemName: "square.and.arrow.up").font(.system(size: 16, weight: .semibold)).foregroundStyle(CPal.text)
+                        Image(icon: "square.and.arrow.up").font(.system(size: 16, weight: .semibold)).foregroundStyle(CPal.text)
                             .frame(width: 44, height: 44).contentShape(Circle())
                     }
                     .glass(.light, in: Circle(), interactive: true)
@@ -68,7 +68,7 @@ struct DocumentViewer: View {
         .overlay(alignment: .bottom) {
             if fileURL != nil {
                 Button { save = true } label: {
-                    Label("Сохранить в Файлы", systemImage: "arrow.down.doc")
+                    Label("Сохранить в Файлы", icon: "arrow.down.doc")
                         .font(Typo.chat(15, .semibold)).foregroundStyle(Pal.acc)
                         .padding(.horizontal, 18).frame(height: 44)
                         .contentShape(Capsule())

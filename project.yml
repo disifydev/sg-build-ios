@@ -27,6 +27,8 @@ targets:
         buildPhase: resources
       - path: Resources/PrivacyInfo.xcprivacy
         buildPhase: resources
+      - path: Resources/Licenses
+        buildPhase: resources
       - path: Resources/Assets.xcassets
         buildPhase: resources
     settings:

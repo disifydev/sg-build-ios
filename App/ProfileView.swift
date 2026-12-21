@@ -31,7 +31,7 @@ struct ProfileView: View {
                                 .font(Typo.body(15)).foregroundStyle(Pal.fg2).lineLimit(1)
                         }
                         Spacer(minLength: 4)
-                        Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Pal.fg3)
+                        Image(icon: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Pal.fg3)
                     }
                     .padding(16)
                     .card()
@@ -211,17 +211,17 @@ struct FoldersView: View {
                                 Text("\(store.state.contacts.filter { $0.folderId == f.id }.count)").font(Typo.body(14)).foregroundStyle(Pal.fg2)
                                 if owner {
                                     Button { editingName = f.id } label: {
-                                        Image(systemName: "pencil").font(.system(size: 15, weight: .semibold)).frame(width: 30, height: 30)
+                                        Image(icon: "pencil").font(.system(size: 15, weight: .semibold)).frame(width: 30, height: 30)
                                     }
                                     .foregroundStyle(editingName == f.id ? Pal.acc : Pal.fg.opacity(0.7))
                                     .accessibilityLabel("Переименовать «\(f.name)»")
                                     Button { Task { await store.act(["type": "moveFolder", "id": f.id, "dir": -1]) } } label: {
-                                        Image(systemName: "chevron.up").font(.system(size: 15, weight: .semibold)).frame(width: 30, height: 30)
+                                        Image(icon: "chevron.up").font(.system(size: 15, weight: .semibold)).frame(width: 30, height: 30)
                                     }
                                     .foregroundStyle(Pal.fg.opacity(i == 0 ? 0.2 : 0.7))
                                     .disabled(i == 0)
                                     Button { deleting = f } label: {
-                                        Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).frame(width: 30, height: 30)
+                                        Image(icon: "xmark").font(.system(size: 14, weight: .semibold)).frame(width: 30, height: 30)
                                     }
                                     .foregroundStyle(Pal.fg.opacity(0.55))
                                 }
@@ -239,7 +239,7 @@ struct FoldersView: View {
                                 }
                             } label: {
                                 GroupRow {
-                                    Image(systemName: "plus").font(.system(size: 17, weight: .semibold))
+                                    Image(icon: "plus").font(.system(size: 17, weight: .semibold))
                                     Text("Новая папка").font(Typo.body(16, .semibold))
                                     Spacer()
                                 }
@@ -256,7 +256,7 @@ struct FoldersView: View {
                         ForEach(store.labels.filter { tagIcon($0) == nil }, id: \.self) { l in
                             HStack(spacing: 4) {
                                 Text(l).font(Typo.body(13, .semibold))
-                                Button { askRemove(l) } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).frame(width: 20, height: 20) }
+                                Button { askRemove(l) } label: { Image(icon: "xmark").font(.system(size: 11, weight: .bold)).frame(width: 20, height: 20) }
                                     .accessibilityLabel("Удалить метку \(l)")
                             }
                             .foregroundStyle(Pal.ink)

@@ -92,7 +92,7 @@ struct MediaTile: View {
                     .frame(width: width, height: height)
                     .blur(radius: 10, opaque: true)
             } else if failed {
-                Image(systemName: video ? "video" : "photo").font(.system(size: 26)).foregroundStyle(Pal.fg3)
+                Image(icon: video ? "video" : "photo").font(.system(size: 26)).foregroundStyle(Pal.fg3)
             }
             if video && autoplay && onScreen && !raw.hasPrefix("fixture:"), let url = API.media(raw) {
                 InlineVideo(url: url)
@@ -101,13 +101,13 @@ struct MediaTile: View {
                     .transition(.opacity)
             }
             if video && autoplay {
-                Image(systemName: "speaker.slash.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                Image(icon: "speaker.slash.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 7).frame(height: 22)
                     .background(Capsule().fill(Color.black.opacity(0.45)))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(8)
             } else if video {
-                Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.white)
+                Image(icon: "play.fill").font(.system(size: 22)).foregroundStyle(.white)
                     .frame(width: 52, height: 52).background(Circle().fill(Color.black.opacity(0.4)))
             }
         }
@@ -264,10 +264,10 @@ struct PendingMediaBubble: View {
             Spacer(minLength: 50)
             if item.failed {
                 Menu {
-                    Button { onRetry() } label: { Label("Повторить", systemImage: "arrow.clockwise") }
-                    Button(role: .destructive) { onDrop() } label: { Label("Удалить", systemImage: "trash") }
+                    Button { onRetry() } label: { Label("Повторить", icon: "arrow.clockwise") }
+                    Button(role: .destructive) { onDrop() } label: { Label("Удалить", icon: "trash") }
                 } label: {
-                    Image(systemName: "exclamationmark.circle.fill").font(.system(size: 22)).foregroundStyle(Pal.danger)
+                    Image(icon: "exclamationmark.circle.fill").font(.system(size: 22)).foregroundStyle(Pal.danger)
                         .frame(width: 34, height: 34).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Не отправилось. Повторить или удалить")
@@ -276,7 +276,7 @@ struct PendingMediaBubble: View {
                 content
                 if item.failed {
                     Button(action: onRetry) {
-                        Label("Повторить", systemImage: "arrow.clockwise").font(Typo.body(12, .semibold)).foregroundStyle(Pal.danger)
+                        Label("Повторить", icon: "arrow.clockwise").font(Typo.body(12, .semibold)).foregroundStyle(Pal.danger)
                     }
                     .buttonStyle(.plain)
                 }
@@ -287,7 +287,7 @@ struct PendingMediaBubble: View {
 
     private var spinner: some View {
         Group {
-            if item.failed { Image(systemName: "exclamationmark.circle").font(.system(size: 13)).foregroundStyle(Pal.danger) }
+            if item.failed { Image(icon: "exclamationmark.circle").font(.system(size: 13)).foregroundStyle(Pal.danger) }
             else { UploadRing(progress: item.progress, size: 16, line: 2, color: Pal.onBubOut, cancel: nil) }
         }
     }
@@ -297,7 +297,7 @@ struct PendingMediaBubble: View {
         switch item.kind {
         case .voice:
             HStack(spacing: 10) {
-                Image(systemName: "play.fill").font(.system(size: 14)).foregroundStyle(Pal.onAcc)
+                Image(icon: "play.fill").font(.system(size: 14)).foregroundStyle(Pal.onAcc)
                     .frame(width: 36, height: 36).background(Circle().fill(Pal.acc.opacity(0.6)))
                 LevelBars(levels: (0..<40).map { k in CGFloat(0.2 + 0.7 * abs(sin(Double(k) / 2.3))) }, count: 22, color: Pal.onBubOut.opacity(0.6))
                 Text(durationText(item.seconds)).font(Typo.body(12, .medium)).monospacedDigit().foregroundStyle(Pal.onBubOut.opacity(0.7))
@@ -309,7 +309,7 @@ struct PendingMediaBubble: View {
         case .note:
             ZStack {
                 Circle().fill(LinearGradient(colors: [Pal.sky.opacity(0.5), Pal.acc.opacity(0.4)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                if item.failed { Image(systemName: "exclamationmark.circle").font(.system(size: 30)).foregroundStyle(.white) }
+                if item.failed { Image(icon: "exclamationmark.circle").font(.system(size: 30)).foregroundStyle(.white) }
                 else { UploadRing(progress: item.progress, size: 48, line: 3, color: .white, cancel: onDrop) }
             }
             .frame(width: 180, height: 180)
@@ -324,7 +324,7 @@ struct PendingMediaBubble: View {
                 .frame(width: w, height: h).clipped()
             }
             .overlay {
-                if item.failed { Image(systemName: "exclamationmark.circle").font(.system(size: 30)).foregroundStyle(.white) }
+                if item.failed { Image(icon: "exclamationmark.circle").font(.system(size: 30)).foregroundStyle(.white) }
                 else { UploadRing(progress: item.progress, size: 48, line: 3, color: .white, cancel: onDrop) }
             }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -336,9 +336,9 @@ struct PendingMediaBubble: View {
                 ZStack {
                     Rectangle().fill(Pal.fill)
                     if let p = item.preview { Image(uiImage: p).resizable().scaledToFill().frame(width: w, height: h) }
-                    else { Image(systemName: item.kind == .video ? "video" : "photo").font(.system(size: 26)).foregroundStyle(Pal.fg3) }
+                    else { Image(icon: item.kind == .video ? "video" : "photo").font(.system(size: 26)).foregroundStyle(Pal.fg3) }
                     Color.black.opacity(0.2)
-                    if item.failed { Image(systemName: "exclamationmark.circle").font(.system(size: 30)).foregroundStyle(.white) }
+                    if item.failed { Image(icon: "exclamationmark.circle").font(.system(size: 30)).foregroundStyle(.white) }
                     else { UploadRing(progress: item.progress, size: 48, line: 3, color: .white, cancel: onDrop) }
                 }
                 .frame(width: w, height: h)
@@ -353,7 +353,7 @@ struct PendingMediaBubble: View {
             .background { if !item.text.isEmpty { shape.fill(Pal.bubOut) } }
         case .file:
             HStack(spacing: 10) {
-                Image(systemName: "doc").font(.system(size: 16)).foregroundStyle(Pal.onBubOut)
+                Image(icon: "doc").font(.system(size: 16)).foregroundStyle(Pal.onBubOut)
                     .frame(width: 38, height: 38).background(Circle().fill(Pal.onBubOut.opacity(0.1)))
                 Text(item.name).font(Typo.body(14, .medium)).foregroundStyle(Pal.onBubOut).lineLimit(2)
                 spinner
@@ -401,7 +401,7 @@ struct InvoiceCard: View {
             if out { Spacer(minLength: 40) }
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    Image(systemName: "doc.text.fill").font(.system(size: 14)).foregroundStyle(Pal.acc)
+                    Image(icon: "doc.text.fill").font(.system(size: 14)).foregroundStyle(Pal.acc)
                     Text("Счёт на оплату").font(Typo.body(13, .semibold)).foregroundStyle(Pal.fg2)
                     Spacer(minLength: 8)
                     status(paid: paid, overdue: overdue)
@@ -438,9 +438,9 @@ struct InvoiceCard: View {
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Pal.card))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Pal.line, lineWidth: 0.5))
             .contextMenu {
-                Button { UIPasteboard.general.string = message.body; store.show("Скопировано") } label: { Label("Скопировать текст счёта", systemImage: "doc.on.doc") }
+                Button { UIPasteboard.general.string = message.body; store.show("Скопировано") } label: { Label("Скопировать текст счёта", icon: "doc.on.doc") }
                 if let deal, deal.status == "promised", out {
-                    Button { Task { await store.remindInvoice(deal) } } label: { Label("Напомнить клиенту", systemImage: "bell") }
+                    Button { Task { await store.remindInvoice(deal) } } label: { Label("Напомнить клиенту", icon: "bell") }
                 }
             }
             if !out { Spacer(minLength: 40) }
@@ -500,10 +500,10 @@ struct SquareThumb: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
-                Image(systemName: video ? "video" : "photo").font(.system(size: 20)).foregroundStyle(Pal.fg3)
+                Image(icon: video ? "video" : "photo").font(.system(size: 20)).foregroundStyle(Pal.fg3)
             }
             if video {
-                Image(systemName: "play.fill").font(.system(size: 16)).foregroundStyle(.white)
+                Image(icon: "play.fill").font(.system(size: 16)).foregroundStyle(.white)
                     .frame(width: 36, height: 36).background(Circle().fill(Color.black.opacity(0.4)))
             }
         }
@@ -541,7 +541,7 @@ struct UploadRing: View {
                     haptic()
                     cancel()
                 } label: {
-                    Image(systemName: "xmark").font(.system(size: size * 0.32, weight: .bold)).foregroundStyle(color)
+                    Image(icon: "xmark").font(.system(size: size * 0.32, weight: .bold)).foregroundStyle(color)
                         .frame(width: size, height: size).contentShape(Circle())
                 }
                 .buttonStyle(.plain)

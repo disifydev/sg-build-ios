@@ -163,7 +163,7 @@ struct AttachGallerySheet: View {
     private var header: some View {
         HStack {
             Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(CPal.text)
+                Image(icon: "xmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(CPal.text)
                     .frame(width: 36, height: 36).contentShape(Circle())
             }
             .glass(.light, in: Circle(), interactive: true)
@@ -177,17 +177,17 @@ struct AttachGallerySheet: View {
                             album = a
                             Task { await load(a) }
                         } label: {
-                            if album?.id == a.id { Label(a.title, systemImage: "checkmark") } else { Text(a.title) }
+                            if album?.id == a.id { Label(a.title, icon: "checkmark") } else { Text(a.title) }
                         }
                     }
                     if status == .limited {
                         Divider()
-                        Button { presentLimited() } label: { Label("Открыть доступ к другим фото", systemImage: "plus.circle") }
+                        Button { presentLimited() } label: { Label("Открыть доступ к другим фото", icon: "plus.circle") }
                     }
                 } label: {
                     HStack(spacing: 4) {
                         Text(album?.title ?? "Недавние").font(Typo.chat(16.5, .semibold)).lineLimit(1)
-                        Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold))
+                        Image(icon: "chevron.down").font(.system(size: 12, weight: .bold))
                     }
                     .foregroundStyle(CPal.text)
                 }
@@ -202,7 +202,7 @@ struct AttachGallerySheet: View {
                     openPicked()
                 } label: {
                     HStack(spacing: 3) {
-                        Image(systemName: "checkmark").font(.system(size: 11, weight: .heavy))
+                        Image(icon: "checkmark").font(.system(size: 11, weight: .heavy))
                         Text("\(picked.count)").font(Typo.chat(14, .bold)).monospacedDigit()
                     }
                     .foregroundStyle(Pal.onAcc)
@@ -242,7 +242,7 @@ struct AttachGallerySheet: View {
             ProgressView().tint(CPal.text2).frame(maxWidth: .infinity, maxHeight: .infinity)
         default:
             VStack(spacing: 12) {
-                Image(systemName: "photo.on.rectangle").font(.system(size: 34)).foregroundStyle(CPal.text3)
+                Image(icon: "photo.on.rectangle").font(.system(size: 34)).foregroundStyle(CPal.text3)
                 Text("Нет доступа к фото").font(Typo.chat(16, .semibold)).foregroundStyle(CPal.text)
                 Text("Разрешите доступ в Настройках или выберите фото системным окном.").font(Typo.chat(14)).foregroundStyle(CPal.text2)
                     .multilineTextAlignment(.center).padding(.horizontal, 30)
@@ -269,7 +269,7 @@ struct AttachGallerySheet: View {
             ZStack {
                 Rectangle().fill(Color.black.opacity(0.82))
                 VStack(spacing: 6) {
-                    Image(systemName: "camera.fill").font(.system(size: 24, weight: .medium))
+                    Image(icon: "camera.fill").font(.system(size: 24, weight: .medium))
                     Text("Камера").font(Typo.chat(12, .semibold))
                 }
                 .foregroundStyle(.white)
@@ -320,7 +320,7 @@ struct AttachGallerySheet: View {
         }
         .overlay(alignment: .bottomLeading) {
             HStack(spacing: 4) {
-                if changed { Image(systemName: "slider.horizontal.3").font(.system(size: 10, weight: .bold)) }
+                if changed { Image(icon: "slider.horizontal.3").font(.system(size: 10, weight: .bold)) }
                 if item.isVideo { Text(durationText(item.duration)).font(Typo.chat(11, .semibold)) }
             }
             .foregroundStyle(.white)
@@ -444,7 +444,7 @@ struct AttachGallerySheet: View {
     private func fileRow(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {
         Button { haptic(); action() } label: {
             HStack(spacing: 14) {
-                Image(systemName: icon).font(.system(size: 18)).foregroundStyle(Pal.acc).frame(width: 24)
+                Image(icon: icon).font(.system(size: 18)).foregroundStyle(Pal.acc).frame(width: 24)
                 Text(title).font(Typo.chat(16)).foregroundStyle(CPal.text).lineLimit(1).truncationMode(.middle)
                 Spacer()
             }
@@ -482,7 +482,7 @@ struct AttachGallerySheet: View {
                         }
                     } label: {
                         VStack(spacing: 3) {
-                            Image(systemName: icon(t)).font(.system(size: 18, weight: .medium))
+                            Image(icon: icon(t)).font(.system(size: 18, weight: .medium))
                             Text(t.rawValue).font(Typo.chat(10.5, .semibold))
                         }
                         .foregroundStyle(tab == t ? Pal.acc : CPal.text)
@@ -693,15 +693,15 @@ struct AttachSendButton: View {
                 Button {
                     options.asFiles = true
                     action()
-                } label: { Label("Отправить без сжатия (файлом)", systemImage: "doc") }
-                Toggle(isOn: $options.hq) { Label("Высокое качество", systemImage: "sparkles") }
+                } label: { Label("Отправить без сжатия (файлом)", icon: "doc") }
+                Toggle(isOn: $options.hq) { Label("Высокое качество", icon: "sparkles") }
                 if count > 1 {
                     Toggle(isOn: Binding(get: { !options.grouped }, set: { options.grouped = !$0 })) {
-                        Label("Без группировки", systemImage: "square.stack.3d.down.right")
+                        Label("Без группировки", icon: "square.stack.3d.down.right")
                     }
                 }
             } label: {
-                Image(systemName: options.hq || !options.grouped ? "slider.horizontal.3" : "ellipsis")
+                Image(icon: options.hq || !options.grouped ? "slider.horizontal.3" : "ellipsis")
                     .font(.system(size: 16, weight: .semibold)).foregroundStyle(options.hq || !options.grouped ? Pal.acc : CPal.text)
                     .frame(width: 44, height: 44).contentShape(Circle())
             }
@@ -710,7 +710,7 @@ struct AttachSendButton: View {
             Button(action: action) {
                 ZStack {
                     if busy { ProgressView().tint(Pal.onAcc) } else {
-                        Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold)).foregroundStyle(Pal.onAcc)
+                        Image(icon: "arrow.up").font(.system(size: 18, weight: .bold)).foregroundStyle(Pal.onAcc)
                     }
                 }
                 .frame(width: 44, height: 44)

@@ -229,7 +229,7 @@ struct MessageMenuOverlay<Lifted: View>: View {
                     haptic()
                     withAnimation(Springs.ios) { expand.toggle() }
                 } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold))
+                    Image(icon: "chevron.down").font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(CPal.text2)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(CPal.input))
@@ -292,7 +292,7 @@ struct MessageMenuOverlay<Lifted: View>: View {
                     close()
                 } label: {
                     HStack(spacing: 13) {
-                        Image(systemName: a.icon).font(.system(size: 18, weight: .regular)).frame(width: 22)
+                        Image(icon: a.icon).font(.system(size: 18, weight: .regular)).frame(width: 22)
                         Text(a.title).font(Typo.chat(16.5, a.destructive ? .medium : .regular))
                         Spacer(minLength: 0)
                     }
@@ -324,7 +324,7 @@ struct MessageSelectionBar: View {
     var body: some View {
         HStack(spacing: 10) {
             Button(action: onDelete) {
-                Label("Удалить (\(count))", systemImage: "trash")
+                Label("Удалить (\(count))", icon: "trash")
                     .font(Typo.chat(15, .semibold))
                     .foregroundStyle(canDelete ? Pal.danger : CPal.text3)
                     .frame(maxWidth: .infinity).frame(height: 44)
@@ -333,7 +333,7 @@ struct MessageSelectionBar: View {
             .disabled(!canDelete || count == 0)
             .glassCapsule(interactive: true)
             Button(action: onForward) {
-                Label("Переслать", systemImage: "arrowshape.turn.up.right")
+                Label("Переслать", icon: "arrowshape.turn.up.right")
                     .font(Typo.chat(15, .semibold))
                     .foregroundStyle(count == 0 ? CPal.text3 : Pal.acc)
                     .frame(maxWidth: .infinity).frame(height: 44)
@@ -353,7 +353,7 @@ struct SelectCheck: View {
         ZStack {
             Circle().fill(on ? Pal.acc : CPal.glassStrong)
             if on {
-                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Pal.onAcc)
+                Image(icon: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Pal.onAcc)
             } else {
                 Circle().stroke(CPal.text3, lineWidth: 1.75)
             }
@@ -389,7 +389,7 @@ struct ChatToast: View {
     let text: String
     var body: some View {
         HStack(spacing: 7) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(Pal.acc)
+            Image(icon: "checkmark.circle.fill").foregroundStyle(Pal.acc)
             Text(text).font(Typo.chat(13.5, .medium)).foregroundStyle(CPal.text).lineLimit(1)
         }
         .padding(.horizontal, 14).frame(height: 36)

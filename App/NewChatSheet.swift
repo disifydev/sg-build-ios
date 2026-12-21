@@ -47,7 +47,7 @@ struct NewChatSheet: View {
                 Text("Новый чат").font(Typo.body(17, .semibold)).foregroundStyle(Pal.fg)
                 HStack {
                     Button { dismiss() } label: {
-                        Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(Pal.fg).frame(width: 44, height: 44).contentShape(Circle())
+                        Image(icon: "xmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(Pal.fg).frame(width: 44, height: 44).contentShape(Circle())
                     }
                     .buttonStyle(PressStyle()).glass(.light, in: Circle(), interactive: true)
                     .accessibilityLabel("Закрыть")
@@ -56,7 +56,7 @@ struct NewChatSheet: View {
             }
             .padding(.top, 14)
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Pal.fg2)
+                Image(icon: "magnifyingglass").foregroundStyle(Pal.fg2)
                 TextField("", text: $query, prompt: Text("Имя, номер или @имя в Telegram").foregroundColor(Pal.fg2))
                     .font(Typo.body(17)).foregroundStyle(Pal.fg)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -85,7 +85,7 @@ struct NewChatSheet: View {
                         Button {
                             PhoneBook.request { ok in store.refreshBook(); if ok { load() } else { error = "Доступ к контактам можно включить в Настройках iPhone" } }
                         } label: {
-                            Label("Показать контакты телефона", systemImage: "person.crop.circle").font(Typo.body(16, .semibold)).foregroundStyle(Pal.acc)
+                            Label("Показать контакты телефона", icon: "person.crop.circle").font(Typo.body(16, .semibold)).foregroundStyle(Pal.acc)
                                 .frame(maxWidth: .infinity).frame(height: 52).contentShape(Rectangle())
                         }
                         .buttonStyle(PressStyle())

@@ -38,7 +38,7 @@ struct NetLogo: View {
         if let logo = n.logo {
             Image(logo).resizable().interpolation(.high).scaledToFit().frame(width: size, height: size)
         } else {
-            Image(systemName: n.symbol).font(.system(size: size * 0.5, weight: .bold)).foregroundStyle(.white)
+            Image(icon: n.symbol).font(.system(size: size * 0.5, weight: .bold)).foregroundStyle(.white)
                 .frame(width: size, height: size).background(Circle().fill(n.color))
         }
     }
@@ -262,7 +262,7 @@ struct SheetOption<Trailing: View>: View {
         Button(action: { haptic(); action() }) {
             HStack(spacing: 12) {
                 if let icon {
-                    Image(systemName: icon).font(.system(size: 17)).foregroundStyle(iconColor).frame(width: 22)
+                    Image(icon: icon).font(.system(size: 17)).foregroundStyle(iconColor).frame(width: 22)
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(Typo.body(16)).foregroundStyle(color).multilineTextAlignment(.leading)
@@ -307,8 +307,11 @@ struct TopBar<Center: View, Trailing: View>: View {
 struct EmptyNote: View {
     let text: String
     var body: some View {
-        Text(text).font(Typo.body(15)).foregroundStyle(Pal.fg2).multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity).padding(.vertical, 40).padding(.horizontal, 20)
+        VStack(spacing: 4) {
+            EyeView(size: 112)
+            Text(text).font(Typo.body(15)).foregroundStyle(Pal.fg2).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 28).padding(.horizontal, 20)
     }
 }
 
@@ -333,7 +336,7 @@ struct ReadTicks: View {
     var size: CGFloat = 11
     var body: some View {
         if read { DoubleCheck(size: size) }
-        else { Image(systemName: "checkmark").font(.system(size: size, weight: .bold)) }
+        else { Image(icon: "checkmark").font(.system(size: size, weight: .bold)) }
     }
 }
 
@@ -342,8 +345,8 @@ struct DoubleCheck: View {
     var size: CGFloat = 11
     var body: some View {
         ZStack(alignment: .leading) {
-            Image(systemName: "checkmark")
-            Image(systemName: "checkmark").offset(x: size * 0.45)
+            Image(icon: "checkmark")
+            Image(icon: "checkmark").offset(x: size * 0.45)
         }
         .font(.system(size: size, weight: .bold))
         .padding(.trailing, size * 0.45)

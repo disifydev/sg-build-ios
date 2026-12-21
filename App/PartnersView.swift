@@ -199,7 +199,7 @@ struct PartnerSheet: View {
                             }
                             Spacer()
                             Text(Fmt.money(l.sum)).font(Typo.display(13)).foregroundStyle(Pal.fg)
-                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
+                            Image(icon: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
                         }
                         .contentShape(Rectangle())
                     }
@@ -280,7 +280,7 @@ struct PartnerLeadView: View {
                     .glassRect(24)
                     Cap("Дальше")
                     HStack(spacing: 10) {
-                        Image(systemName: "clock").foregroundStyle(Pal.apricot)
+                        Image(icon: "clock").foregroundStyle(Pal.apricot)
                         Text(L.next).font(Typo.body(15)).foregroundStyle(Pal.fg)
                         Spacer()
                     }

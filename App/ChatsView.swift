@@ -187,10 +187,10 @@ struct ChatsView: View {
         TabHeader(title: title, subtitle: headerLine) {
             HStack(spacing: 8) {
                 Menu {
-                    Button { showFolders = true } label: { Label("Изменить папки", systemImage: "folder.badge.gearshape") }
-                    Button { store.startSelecting() } label: { Label("Изменить чаты", systemImage: "checkmark.circle") }
+                    Button { showFolders = true } label: { Label("Изменить папки", icon: "folder.badge.gearshape") }
+                    Button { store.startSelecting() } label: { Label("Изменить чаты", icon: "checkmark.circle") }
                     if !archived.isEmpty {
-                        Button { store.open(.archive) } label: { Label("Архив", systemImage: "archivebox") }
+                        Button { store.open(.archive) } label: { Label("Архив", icon: "archivebox") }
                     }
                 } label: {
                     GlassIcon(system: "ellipsis")
@@ -198,24 +198,24 @@ struct ChatsView: View {
                 .accessibilityLabel("Папки, выбор чатов, архив")
                 .accessibilityIdentifier("chats-edit")
                 Menu {
-                    Button { haptic(); net = "all" } label: { Label("Все сети", systemImage: net == "all" ? "checkmark" : "circle.grid.2x2") }
+                    Button { haptic(); net = "all" } label: { Label("Все сети", icon: net == "all" ? "checkmark" : "circle.grid.2x2") }
                     ForEach(nets, id: \.self) { n in
                         let accs = accounts(n)
                         if accs.count > 1 {
                             // несколько аккаунтов одной сети: «все аккаунты» и каждый отдельно — переключение как в Telegram
                             Section(NetInfo.of(n).name) {
                                 Button { haptic(); net = n } label: {
-                                    if net == n { Label("Все аккаунты", systemImage: "checkmark") } else { Text("Все аккаунты") }
+                                    if net == n { Label("Все аккаунты", icon: "checkmark") } else { Text("Все аккаунты") }
                                 }
                                 ForEach(accs) { ch in
                                     Button { haptic(); net = "ch:" + ch.id } label: {
-                                        if net == "ch:" + ch.id { Label(ch.name, systemImage: "checkmark") } else { Text(ch.name) }
+                                        if net == "ch:" + ch.id { Label(ch.name, icon: "checkmark") } else { Text(ch.name) }
                                     }
                                 }
                             }
                         } else {
                             Button { haptic(); net = n } label: {
-                                if net == n { Label(NetInfo.of(n).name, systemImage: "checkmark") } else { Text(NetInfo.of(n).name) }
+                                if net == n { Label(NetInfo.of(n).name, icon: "checkmark") } else { Text(NetInfo.of(n).name) }
                             }
                         }
                     }
@@ -236,7 +236,7 @@ struct ChatsView: View {
                 }
                 .accessibilityLabel("Сеть: " + netTitle)
                 Button { haptic(); newChat = true } label: {
-                    Image(systemName: "square.and.pencil").font(.system(size: 18, weight: .semibold)).foregroundStyle(Pal.onAcc)
+                    Image(icon: "square.and.pencil").font(.system(size: 18, weight: .semibold)).foregroundStyle(Pal.onAcc)
                         .frame(width: 44, height: 44).background(Circle().fill(Pal.acc)).contentShape(Circle())
                 }
                 .buttonStyle(PressStyle())
@@ -276,7 +276,7 @@ struct ChatsView: View {
 
     private var search: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(Pal.fg2)
+            Image(icon: "magnifyingglass").font(.system(size: 16)).foregroundStyle(Pal.fg2)
             TextField("", text: $q, prompt: Text("Поиск").foregroundColor(Pal.fg2))
                 .font(Typo.body(17))
                 .foregroundStyle(Pal.fg)
@@ -284,7 +284,7 @@ struct ChatsView: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
             if !q.isEmpty {
-                Button { q = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Pal.fg3) }
+                Button { q = "" } label: { Image(icon: "xmark.circle.fill").foregroundStyle(Pal.fg3) }
             }
         }
         .padding(.horizontal, 14)
@@ -313,9 +313,9 @@ struct ChatsView: View {
                         }
                         .contextMenu {
                             if store.user?.isOwner == true {
-                                Button { folderName = f.name; renamingFolder = f } label: { Label("Переименовать", systemImage: "pencil") }
+                                Button { folderName = f.name; renamingFolder = f } label: { Label("Переименовать", icon: "pencil") }
                             }
-                            Button { showFolders = true } label: { Label("Изменить папки", systemImage: "folder.badge.gearshape") }
+                            Button { showFolders = true } label: { Label("Изменить папки", icon: "folder.badge.gearshape") }
                         }
                         .id(f.id)
                     }
@@ -396,7 +396,7 @@ struct ChatsView: View {
             if showArchive && !arch.isEmpty && !selecting && q.isEmpty && store.chatFolder == "all" && quick == "all" {
                 Button { store.open(.archive) } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: "archivebox.fill").font(.system(size: 22)).foregroundStyle(Pal.fg2)
+                        Image(icon: "archivebox.fill").font(.system(size: 22)).foregroundStyle(Pal.fg2)
                             .frame(width: 60, height: 60).background(Circle().fill(Pal.fill))
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Архив").font(Typo.body(17, .semibold)).foregroundStyle(Pal.fg)
@@ -422,11 +422,11 @@ struct ChatsView: View {
                     .swipeActions(edge: .leading, allowsFullSwipe: true) {
                         if !selecting {
                             Button { store.togglePinUndoable(conv.id) } label: {
-                                Label(conv.isPinned ? "Открепить" : "Закрепить", systemImage: conv.isPinned ? "pin.slash.fill" : "pin.fill")
+                                Label(conv.isPinned ? "Открепить" : "Закрепить", icon: conv.isPinned ? "pin.slash.fill" : "pin.fill")
                             }
                             .tint(Pal.green)
                             if conv.unread > 0 {
-                                Button { store.markRead(conv.id) } label: { Label("Прочитано", systemImage: "checkmark.message.fill") }
+                                Button { store.markRead(conv.id) } label: { Label("Прочитано", icon: "checkmark.message.fill") }
                                     .tint(Pal.gray)
                             }
                         }
@@ -442,7 +442,7 @@ struct ChatsView: View {
                 ForEach(found) { f in
                     Button { store.open(.chat(f.conversationId)) } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "text.magnifyingglass").font(.system(size: 16)).foregroundStyle(Pal.acc)
+                            Image(icon: "text.magnifyingglass").font(.system(size: 16)).foregroundStyle(Pal.acc)
                                 .frame(width: 44, height: 44).background(Circle().fill(Pal.acc.opacity(0.12)))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(f.name ?? "Клиент").font(Typo.body(17, .semibold)).foregroundStyle(Pal.fg).lineLimit(1)
@@ -460,7 +460,7 @@ struct ChatsView: View {
             }
             if items.isEmpty && found.isEmpty {
                 VStack(spacing: 10) {
-                    Image(systemName: q.isEmpty ? "bubble.left.and.bubble.right" : "magnifyingglass").font(.system(size: 30)).foregroundStyle(Pal.fg3)
+                    EyeView(size: 130)
                     Text(emptyText).font(Typo.body(15)).foregroundStyle(Pal.fg2).multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 48).padding(.horizontal, 32)
@@ -484,50 +484,50 @@ struct ChatsView: View {
     @ViewBuilder private func menu(_ conv: Conversation) -> some View {
         let isPinned: Bool = store.pinned.contains(conv.id)
         Button { store.togglePinUndoable(conv.id) } label: {
-            Label(isPinned ? "Открепить" : "Закрепить сверху", systemImage: isPinned ? "pin.slash" : "pin")
+            Label(isPinned ? "Открепить" : "Закрепить сверху", icon: isPinned ? "pin.slash" : "pin")
         }
         Button { store.toggleMute(conv.id) } label: {
-            Label(conv.isMuted ? "Включить звук" : "Без звука", systemImage: conv.isMuted ? "bell" : "bell.slash")
+            Label(conv.isMuted ? "Включить звук" : "Без звука", icon: conv.isMuted ? "bell" : "bell.slash")
         }
-        Button { store.toggleArchive(conv.id) } label: { Label("В архив", systemImage: "archivebox") }
+        Button { store.toggleArchive(conv.id) } label: { Label("В архив", icon: "archivebox") }
         if conv.unread > 0 {
-            Button { store.markRead(conv.id) } label: { Label("Прочитано", systemImage: "checkmark.message") }
+            Button { store.markRead(conv.id) } label: { Label("Прочитано", icon: "checkmark.message") }
         }
         if store.surveyOn {
             let sent = store.surveySent(conv.contactId)
             Button { Task { await store.toggleSurvey(conv.contactId) } } label: {
-                Label(sent ? "Снять «Анкета отправлена»" : "Анкета отправлена", systemImage: sent ? "doc.badge.ellipsis" : "doc.text")
+                Label(sent ? "Снять «Анкета отправлена»" : "Анкета отправлена", icon: sent ? "doc.badge.ellipsis" : "doc.text")
             }
         }
-        Button { folderSheetFor = conv.contactId } label: { Label("Переложить в папку", systemImage: "folder") }
+        Button { folderSheetFor = conv.contactId } label: { Label("Переложить в папку", icon: "folder") }
         if store.canRemoveFromFolder(conv.contactId) {
             let name: String = store.folder(store.contact(conv.contactId)?.folderId)?.name ?? "папки"
             Button { Task { await store.removeFromFolder(conv.contactId) } } label: {
-                Label("Убрать из «\(name)»", systemImage: "folder.badge.minus")
+                Label("Убрать из «\(name)»", icon: "folder.badge.minus")
             }
         }
         if !store.chatSelecting {
-            Button { store.startSelecting(conv.id) } label: { Label("Выбрать несколько", systemImage: "checkmark.circle") }
+            Button { store.startSelecting(conv.id) } label: { Label("Выбрать несколько", icon: "checkmark.circle") }
         }
-        Button { store.open(.client(conv.contactId)) } label: { Label("Карточка клиента", systemImage: "person.crop.circle") }
-        Button(role: .destructive) { deleting = conv } label: { Label("Удалить чат", systemImage: "trash") }
+        Button { store.open(.client(conv.contactId)) } label: { Label("Карточка клиента", icon: "person.crop.circle") }
+        Button(role: .destructive) { deleting = conv } label: { Label("Удалить чат", icon: "trash") }
     }
 
     /// Влево, как в макете: в архив (полный свайп), удалить, без звука; и папка, как просила владелица.
     @ViewBuilder private func swipes(_ conv: Conversation) -> some View {
-        Button { store.toggleArchive(conv.id) } label: { Label("В архив", systemImage: "archivebox.fill") }
+        Button { store.toggleArchive(conv.id) } label: { Label("В архив", icon: "archivebox.fill") }
             .tint(Pal.gray)
-        Button { deleting = conv } label: { Label("Удалить", systemImage: "trash.fill") }
+        Button { deleting = conv } label: { Label("Удалить", icon: "trash.fill") }
             .tint(Pal.red)
         Button { store.toggleMute(conv.id) } label: {
-            Label(conv.isMuted ? "Звук" : "Без звука", systemImage: conv.isMuted ? "bell.fill" : "bell.slash.fill")
+            Label(conv.isMuted ? "Звук" : "Без звука", icon: conv.isMuted ? "bell.fill" : "bell.slash.fill")
         }
         .tint(Pal.orange)
         if store.chatFolder != "all" && store.canRemoveFromFolder(conv.contactId) {
-            Button { Task { await store.removeFromFolder(conv.contactId) } } label: { Label("Убрать", systemImage: "folder.badge.minus") }
+            Button { Task { await store.removeFromFolder(conv.contactId) } } label: { Label("Убрать", icon: "folder.badge.minus") }
                 .tint(Pal.indigo)
         }
-        Button { folderSheetFor = conv.contactId } label: { Label("Папка", systemImage: "folder.fill") }
+        Button { folderSheetFor = conv.contactId } label: { Label("Папка", icon: "folder.fill") }
             .tint(Pal.blue)
     }
 }
@@ -577,7 +577,7 @@ struct SelectionBar: View {
             action()
         } label: {
             VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 19)).frame(height: 24)
+                Image(icon: icon).font(.system(size: 19)).frame(height: 24)
                 Text(title).font(Typo.body(11, .medium)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(tint.opacity(disabled ? 0.35 : 0.92))
@@ -611,7 +611,7 @@ struct ChatRow: View {
         } label: {
             HStack(spacing: 12) {
                 if selecting {
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    Image(icon: selected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 23))
                         .foregroundStyle(selected ? Pal.acc : Pal.fg3)
                         .transition(.scale.combined(with: .opacity))
@@ -624,7 +624,7 @@ struct ChatRow: View {
                     HStack(spacing: 5) {
                         Text(name).font(Typo.body(17, .semibold)).foregroundStyle(Pal.fg).lineLimit(1)
                         if conv.isMuted {
-                            Image(systemName: "speaker.slash.fill").font(.system(size: 11)).foregroundStyle(Pal.fg3)
+                            Image(icon: "speaker.slash.fill").font(.system(size: 11)).foregroundStyle(Pal.fg3)
                         }
                         if store.tutorOn, let k = contact?.classes.first {
                             Text(classTitle(k)).font(Typo.body(12, .semibold)).foregroundStyle(Pal.acc)
@@ -649,7 +649,7 @@ struct ChatRow: View {
                                 .background(Capsule().fill(conv.isMuted ? Pal.gray : Pal.acc))
                                 .transition(.scale)
                         } else if conv.isPinned {
-                            Image(systemName: "pin.fill").font(.system(size: 12)).foregroundStyle(Pal.fg3).rotationEffect(.degrees(45))
+                            Image(icon: "pin.fill").font(.system(size: 12)).foregroundStyle(Pal.fg3).rotationEffect(.degrees(45))
                         }
                     }
                 }
@@ -689,12 +689,12 @@ struct CollectionMenu: View {
         let f = store.collectionFilter
         let title: String = f == "all" ? "Классы" : (f.hasPrefix("class:") ? classTitle(String(f.dropFirst(6))) : String(f.dropFirst(6)))
         Menu {
-            Button { store.collectionFilter = "all" } label: { Label("Все ученики", systemImage: f == "all" ? "checkmark" : "person.2") }
+            Button { store.collectionFilter = "all" } label: { Label("Все ученики", icon: f == "all" ? "checkmark" : "person.2") }
             if !store.classes.isEmpty {
                 Section("Классы") {
                     ForEach(store.classes, id: \.self) { k in
                         Button { store.collectionFilter = "class:" + k } label: {
-                            if f == "class:" + k { Label(classTitle(k), systemImage: "checkmark") } else { Text(classTitle(k)) }
+                            if f == "class:" + k { Label(classTitle(k), icon: "checkmark") } else { Text(classTitle(k)) }
                         }
                     }
                 }
@@ -703,18 +703,18 @@ struct CollectionMenu: View {
                 Section("Группы") {
                     ForEach(store.groups, id: \.self) { g in
                         Button { store.collectionFilter = "group:" + g } label: {
-                            if f == "group:" + g { Label(g, systemImage: "checkmark") } else { Text(g) }
+                            if f == "group:" + g { Label(g, icon: "checkmark") } else { Text(g) }
                         }
                     }
                 }
             }
             Divider()
-            Button { store.open(.lists) } label: { Label("Настроить классы и группы", systemImage: "slider.horizontal.3") }
+            Button { store.open(.lists) } label: { Label("Настроить классы и группы", icon: "slider.horizontal.3") }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "graduationcap").font(.system(size: 13, weight: .semibold))
+                Image(icon: "graduationcap").font(.system(size: 13, weight: .semibold))
                 Text(title).font(Typo.body(14, .semibold)).lineLimit(1)
-                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+                Image(icon: "chevron.down").font(.system(size: 10, weight: .bold))
             }
             .foregroundStyle(f == "all" ? Pal.fg : Pal.onAcc)
             .padding(.horizontal, 14).frame(height: 36)
@@ -772,8 +772,8 @@ struct ArchiveView: View {
                         .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button { deleting = conv } label: { Label("Удалить", systemImage: "trash.fill") }.tint(Color(hex: 0xB3261E))
-                            Button { store.toggleArchive(conv.id) } label: { Label("Вернуть", systemImage: "tray.and.arrow.up.fill") }.tint(Color(hex: 0x7E8B88))
+                            Button { deleting = conv } label: { Label("Удалить", icon: "trash.fill") }.tint(Color(hex: 0xB3261E))
+                            Button { store.toggleArchive(conv.id) } label: { Label("Вернуть", icon: "tray.and.arrow.up.fill") }.tint(Color(hex: 0x7E8B88))
                         }
                 }
             }

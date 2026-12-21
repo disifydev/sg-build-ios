@@ -27,7 +27,7 @@ struct ForwardSheet: View {
             Capsule().fill(CPal.text3.opacity(0.5)).frame(width: 36, height: 4.5).padding(.top, 8)
             HStack {
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(CPal.text)
+                    Image(icon: "xmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(CPal.text)
                         .frame(width: 36, height: 36).contentShape(Circle())
                 }
                 .glass(.light, in: Circle(), interactive: true)
@@ -41,7 +41,7 @@ struct ForwardSheet: View {
             .padding(.horizontal, 14).padding(.top, 6)
 
             HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(CPal.text3)
+                Image(icon: "magnifyingglass").font(.system(size: 15)).foregroundStyle(CPal.text3)
                 TextField("", text: $query, prompt: Text("Поиск клиента…").foregroundColor(CPal.text3))
                     .font(Typo.chat(15)).foregroundStyle(CPal.text)
             }
@@ -70,7 +70,7 @@ struct ForwardSheet: View {
                     Button { Task { await send() } } label: {
                         ZStack {
                             if busy { ProgressView().tint(Pal.onAcc) } else {
-                                Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold)).foregroundStyle(Pal.onAcc)
+                                Image(icon: "arrow.up").font(.system(size: 18, weight: .bold)).foregroundStyle(Pal.onAcc)
                             }
                         }
                         .frame(width: 44, height: 44)
@@ -107,7 +107,7 @@ struct ForwardSheet: View {
                     if on {
                         ZStack {
                             Circle().fill(Pal.acc)
-                            Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Pal.onAcc)
+                            Image(icon: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Pal.onAcc)
                         }
                         .frame(width: 22, height: 22)
                         .overlay(Circle().stroke(CPal.elevated, lineWidth: 2))

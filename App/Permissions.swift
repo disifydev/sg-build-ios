@@ -111,7 +111,7 @@ struct PermissionsSection: View {
     private func row(first: Bool = false, icon: String, color: Color, title: String, note: String,
                      state: PermissionsModel.State, request: @escaping () async -> Void) -> some View {
         GroupRow(first: first, sep: 52) {
-            Image(systemName: icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+            Image(icon: icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                 .frame(width: 30, height: 30).background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(color))
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).foregroundStyle(Pal.fg)

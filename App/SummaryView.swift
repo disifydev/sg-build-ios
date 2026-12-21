@@ -232,7 +232,7 @@ struct SummaryView: View {
                 HStack {
                     Text(title).font(Typo.body(15, .medium)).opacity(0.8)
                     Spacer()
-                    Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .semibold)).opacity(0.6)
+                    Image(icon: "arrow.up.right").font(.system(size: 13, weight: .semibold)).opacity(0.6)
                 }
                 Text(Fmt.money(st.revenue, currency: cur)).font(.system(size: 40, weight: .bold, design: .rounded)).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.5)
@@ -274,8 +274,10 @@ struct SummaryView: View {
         let queue = Array(st.waiting.reversed())
         return VStack(spacing: 0) {
             HStack(spacing: 12) {
-                if queue.isEmpty {
-                    Image(systemName: ready ? "checkmark" : "bubble.left").font(.system(size: 18, weight: .bold)).foregroundStyle(Pal.green)
+                if queue.isEmpty && ready {
+                    EyeView(size: 64).padding(-6)
+                } else if queue.isEmpty {
+                    Image(icon: ready ? "checkmark" : "bubble.left").font(.system(size: 18, weight: .bold)).foregroundStyle(Pal.green)
                         .frame(width: 44, height: 44).background(Circle().fill(Pal.green.opacity(0.14)))
                 } else {
                     Text("\(queue.count)").font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(Pal.fg)
@@ -305,7 +307,7 @@ struct SummaryView: View {
                         }
                         Spacer(minLength: 4)
                         Text(Fmt.duration(Date().timeIntervalSince(conv.last?.date ?? Date()))).font(Typo.body(13, .medium)).foregroundStyle(Pal.fg2)
-                        Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 13)).foregroundStyle(Pal.acc)
+                        Image(icon: "arrowshape.turn.up.left.fill").font(.system(size: 13)).foregroundStyle(Pal.acc)
                             .frame(width: 34, height: 34).background(Circle().fill(Pal.acc.opacity(0.12)))
                     }
                     .padding(.horizontal, 16).padding(.vertical, 9)
@@ -356,7 +358,7 @@ struct SummaryView: View {
 
     private func stat(_ icon: String, _ label: String, _ value: String, _ note: String?, _ color: Color) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Image(systemName: icon).font(.system(size: 15, weight: .semibold)).foregroundStyle(Pal.acc)
+            Image(icon: icon).font(.system(size: 15, weight: .semibold)).foregroundStyle(Pal.acc)
                 .frame(width: 34, height: 34).background(Circle().fill(Pal.acc.opacity(0.12)))
             Text(value).font(.system(size: 28, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(Pal.fg)
                 .lineLimit(1).minimumScaleFactor(0.6).contentTransition(.numericText())
@@ -399,7 +401,7 @@ struct SummaryView: View {
                         }
                         Spacer(minLength: 4)
                         if past {
-                            Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(Pal.fg2)
+                            Image(icon: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(Pal.fg2)
                         } else if l.id == nextId {
                             Text("Далее").font(Typo.body(12, .semibold)).foregroundStyle(Pal.acc)
                                 .padding(.horizontal, 8).frame(height: 22)
@@ -496,7 +498,7 @@ struct SummaryView: View {
                 let n = NetInfo.of(row.net)
                 let share = Double(row.n) / Double(max(1, st.msgs))
                 HStack(spacing: 10) {
-                    Image(systemName: n.symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                    Image(icon: n.symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 20, height: 20).background(Circle().fill(n.color))
                     Text(n.name).font(Typo.body(15)).foregroundStyle(Pal.fg).frame(width: 92, alignment: .leading).lineLimit(1)
                     GeometryReader { g in
@@ -514,7 +516,7 @@ struct SummaryView: View {
             if let h = st.peak {
                 Rectangle().fill(Pal.line).frame(height: 0.5).padding(.vertical, 10)
                 HStack(spacing: 6) {
-                    Image(systemName: "clock").font(.system(size: 13)).foregroundStyle(Pal.fg2)
+                    Image(icon: "clock").font(.system(size: 13)).foregroundStyle(Pal.fg2)
                     (Text("Самое загруженное время: ").foregroundColor(Pal.fg2) + Text(String(format: "с %02d:00 до %02d:00", h, h + 3)).foregroundColor(Pal.fg).bold())
                         .font(Typo.body(13))
                 }

@@ -76,7 +76,7 @@ struct TranscribeButton: View {
             ProgressView().controlSize(.mini).tint(fg)
         } else {
             HStack(spacing: 1) {
-                Image(systemName: "arrow.right").font(.system(size: 10, weight: .bold))
+                Image(icon: "arrow.right").font(.system(size: 10, weight: .bold))
                 Text("A").font(.system(size: 14, weight: .semibold, design: .rounded))
             }
             .foregroundStyle(fg)
@@ -312,7 +312,7 @@ struct AudioBubble: View {
 
     private var playButton: some View {
         Button { toggle() } label: {
-            Image(systemName: playing ? "pause.fill" : "play.fill")
+            Image(icon: playing ? "pause.fill" : "play.fill")
                 .font(.system(size: 19, weight: .semibold))
                 .offset(x: playing ? 0 : 1.5)
                 .foregroundStyle(Pal.onAcc)
@@ -672,12 +672,12 @@ struct RoundNoteBubble: View {
                     .padding(1.5)
             }
             if !playing && progress > 0 {
-                Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(Pal.fg)
+                Image(icon: "play.fill").font(.system(size: 22)).foregroundStyle(Pal.fg)
                     .frame(width: 50, height: 50).background(Circle().fill(Color.black.opacity(0.4)))
             }
             VStack {
                 Spacer()
-                Image(systemName: playing ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                Image(icon: playing ? "speaker.wave.2.fill" : "speaker.slash.fill")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Pal.fg)
                     .frame(width: 26, height: 26)

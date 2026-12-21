@@ -297,7 +297,7 @@ struct ClientView: View {
                                 Spacer()
                                 Circle().fill(Color(css: f?.color)).frame(width: 9, height: 9)
                                 Text(f?.name ?? "Без папки").font(Typo.body(16, .medium)).foregroundStyle(Pal.fg)
-                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
+                                Image(icon: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
                             }
                             .contentShape(Rectangle())
                         }
@@ -320,7 +320,7 @@ struct ClientView: View {
                         }
                         Button { promise(c) } label: {
                             GroupRow {
-                                Image(systemName: "clock").font(.system(size: 16))
+                                Image(icon: "clock").font(.system(size: 16))
                                 Text("Обещал(а) оплатить завтра").font(Typo.body(16, .semibold))
                                 Spacer()
                             }
@@ -332,11 +332,11 @@ struct ClientView: View {
                             let sent = store.surveySent(c.id)
                             Button { Task { await store.toggleSurvey(c.id) } } label: {
                                 GroupRow {
-                                    Image(systemName: sent ? "doc.text.fill" : "doc.text").font(.system(size: 16))
+                                    Image(icon: sent ? "doc.text.fill" : "doc.text").font(.system(size: 16))
                                         .foregroundStyle(sent ? Pal.mint : Pal.fg2)
                                     Text("Анкета отправлена").font(Typo.body(16, .semibold)).foregroundStyle(Pal.fg)
                                     Spacer()
-                                    Image(systemName: sent ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
+                                    Image(icon: sent ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
                                         .foregroundStyle(sent ? Pal.mint : Pal.fg3)
                                 }
                                 .contentShape(Rectangle())
@@ -382,7 +382,7 @@ struct ClientView: View {
                     Group {
                         if let rem {
                             GroupRow(first: true) {
-                                Image(systemName: "clock").foregroundStyle(Pal.apricot)
+                                Image(icon: "clock").foregroundStyle(Pal.apricot)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(Fmt.whenFull(rem.date)).font(Typo.body(16, .medium)).foregroundStyle(Pal.fg)
                                     Text(rem.text).font(Typo.body(13)).foregroundStyle(Pal.fg2)
@@ -393,14 +393,14 @@ struct ClientView: View {
                                     Text("Готово").font(Typo.body(13, .medium))
                                 }
                                 Button { Task { await store.perform([["type": "removeReminder", "id": rem.id]], contactId: c.id, ok: "Напоминание удалено") } } label: {
-                                    Image(systemName: "trash").font(.system(size: 15)).foregroundStyle(Pal.danger).frame(width: 36, height: 36).contentShape(Rectangle())
+                                    Image(icon: "trash").font(.system(size: 15)).foregroundStyle(Pal.danger).frame(width: 36, height: 36).contentShape(Rectangle())
                                 }
                                 .accessibilityLabel("Удалить напоминание")
                             }
                         } else {
                             Button { sheet = .remind } label: {
                                 GroupRow(first: true) {
-                                    Image(systemName: "plus").font(.system(size: 16, weight: .semibold))
+                                    Image(icon: "plus").font(.system(size: 16, weight: .semibold))
                                     Text("Поставить напоминание").font(Typo.body(16, .semibold))
                                     Spacer()
                                 }
@@ -434,7 +434,7 @@ struct ClientView: View {
                         }
                         if let p = phoneOf(c, convs) {
                             GroupRow(first: convs.isEmpty) {
-                                Image(systemName: "phone").foregroundStyle(Pal.fg.opacity(0.7))
+                                Image(icon: "phone").foregroundStyle(Pal.fg.opacity(0.7))
                                 Text("Телефон").foregroundStyle(Pal.fg)
                                 Spacer()
                                 Text(p).foregroundStyle(Pal.fg2).textSelection(.enabled)
@@ -442,7 +442,7 @@ struct ClientView: View {
                         }
                         if store.inBook(c) {
                             GroupRow {
-                                Image(systemName: "person.crop.circle.badge.checkmark").foregroundStyle(Pal.acc)
+                                Image(icon: "person.crop.circle.badge.checkmark").foregroundStyle(Pal.acc)
                                 Text("Имя из контактов телефона").foregroundStyle(Pal.fg)
                                 Spacer()
                             }
@@ -450,7 +450,7 @@ struct ClientView: View {
                             // имена из записной книжки подставляются сами, нужен только доступ
                             Button { store.setContactsOn(true) } label: {
                                 GroupRow {
-                                    Image(systemName: "person.crop.circle.badge.checkmark").foregroundStyle(Pal.acc)
+                                    Image(icon: "person.crop.circle.badge.checkmark").foregroundStyle(Pal.acc)
                                     Text("Подтягивать имена из контактов").font(Typo.body(16, .semibold)).foregroundStyle(Pal.acc)
                                     Spacer()
                                 }
@@ -460,7 +460,7 @@ struct ClientView: View {
                         }
                         Button { blockAsk = true } label: {
                             GroupRow {
-                                Image(systemName: "hand.raised").foregroundStyle(Pal.danger)
+                                Image(icon: "hand.raised").foregroundStyle(Pal.danger)
                                 Text("Заблокировать").font(Typo.body(16, .semibold)).foregroundStyle(Pal.danger)
                                 Spacer()
                             }
@@ -469,7 +469,7 @@ struct ClientView: View {
                         .buttonStyle(RowPressStyle())
                         if let e = c.email, !e.isEmpty {
                             GroupRow {
-                                Image(systemName: "envelope").foregroundStyle(Pal.fg.opacity(0.7))
+                                Image(icon: "envelope").foregroundStyle(Pal.fg.opacity(0.7))
                                 Text("Почта").foregroundStyle(Pal.fg)
                                 Spacer()
                                 Text(e).foregroundStyle(Pal.fg2).lineLimit(1).textSelection(.enabled)
@@ -503,7 +503,7 @@ struct ClientView: View {
     private func action(_ icon: String, _ title: String, _ run: @escaping () -> Void) -> some View {
         Button(action: { haptic(); run() }) {
             VStack(spacing: 6) {
-                Image(systemName: icon)
+                Image(icon: icon)
                     .font(.system(size: 21))
                     .foregroundStyle(Pal.fg)
                     .frame(width: 54, height: 54)
@@ -553,7 +553,7 @@ struct ClientView: View {
         let color: Color = d.status == "paid" ? Pal.mint : (d.status == "refund" ? Pal.danger : Pal.apricot)
         let title: String = d.status == "paid" ? "Оплата" : (d.status == "refund" ? "Возврат" : "Обещал(а)")
         return GroupRow {
-            Image(systemName: icon).foregroundStyle(color)
+            Image(icon: icon).foregroundStyle(color)
             Text(title).foregroundStyle(Pal.fg2)
             Spacer()
             Text(Fmt.money(d.amount, currency: cur)).font(Typo.display(14)).foregroundStyle(Pal.fg)
@@ -562,9 +562,9 @@ struct ClientView: View {
         .contentShape(Rectangle())
         .contextMenu {
             if d.status == "promised" {
-                Button(role: .destructive) { removeDeal(d, contactId: contactId, ok: "Обещание снято") } label: { Label("Снять обещание", systemImage: "xmark.circle") }
+                Button(role: .destructive) { removeDeal(d, contactId: contactId, ok: "Обещание снято") } label: { Label("Снять обещание", icon: "xmark.circle") }
             } else {
-                Button(role: .destructive) { removeDeal(d, contactId: contactId, ok: "Запись об оплате удалена") } label: { Label("Удалить запись", systemImage: "trash") }
+                Button(role: .destructive) { removeDeal(d, contactId: contactId, ok: "Запись об оплате удалена") } label: { Label("Удалить запись", icon: "trash") }
             }
         }
     }

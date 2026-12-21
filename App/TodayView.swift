@@ -76,7 +76,7 @@ struct TodayView: View {
                         .font(Typo.body(13)).foregroundStyle(Pal.fg2).lineLimit(1)
                 }
                 Spacer()
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
+                Image(icon: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
             }
             .padding(.horizontal, 14).padding(.vertical, 12)
             .contentShape(Rectangle())
@@ -143,7 +143,7 @@ struct TodayView: View {
                     .glass(.light, in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
                 }
                 Button { remFor = c.id } label: {
-                    Image(systemName: "clock").font(.system(size: 17)).foregroundStyle(Pal.fg).frame(width: 40, height: 40).contentShape(Rectangle())
+                    Image(icon: "clock").font(.system(size: 17)).foregroundStyle(Pal.fg).frame(width: 40, height: 40).contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle())
                 .glass(.light, in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)

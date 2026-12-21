@@ -134,7 +134,7 @@ struct PhotoEditorView: View {
                 .padding(.horizontal, 14).frame(height: 40).glassCapsule(interactive: true)
             Spacer()
             Button { haptic(); _ = strokes.popLast() } label: {
-                Image(systemName: "arrow.uturn.backward").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                Image(icon: "arrow.uturn.backward").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: 40, height: 40)
             }
             .glass(.light, in: Circle(), interactive: true)
@@ -181,7 +181,7 @@ struct PhotoEditorView: View {
                 ForEach(Tool.allCases, id: \.self) { t in
                     Button { haptic(); withAnimation(Springs.snappy) { tool = t } } label: {
                         VStack(spacing: 3) {
-                            Image(systemName: t.icon).font(.system(size: 18, weight: .semibold))
+                            Image(icon: t.icon).font(.system(size: 18, weight: .semibold))
                             Text(t.rawValue).font(Typo.chat(11.5, .medium))
                         }
                         .foregroundStyle(tool == t ? Pal.ink : .white)

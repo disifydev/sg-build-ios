@@ -739,21 +739,21 @@ struct ChatView: View {
                     .buttonStyle(PressStyle())
                     .glassCapsule(interactive: true)
                     .contextMenu {
-                        Button { sheet = .paid } label: { Label("Оплатил — записать сумму", systemImage: "checkmark.circle") }
+                        Button { sheet = .paid } label: { Label("Оплатил — записать сумму", icon: "checkmark.circle") }
                         if promised == nil {
-                            Button { promiseLater(contact) } label: { Label("Оплатит позже", systemImage: "clock") }
+                            Button { promiseLater(contact) } label: { Label("Оплатит позже", icon: "clock") }
                         }
                         if store.surveyOn {
                             let sent = store.surveySent(contact.id)
                             Button { Task { await store.toggleSurvey(contact.id) } } label: {
-                                Label(sent ? "Снять «Анкета отправлена»" : "Анкета отправлена", systemImage: sent ? "doc.badge.ellipsis" : "doc.text")
+                                Label(sent ? "Снять «Анкета отправлена»" : "Анкета отправлена", icon: sent ? "doc.badge.ellipsis" : "doc.text")
                             }
                         }
                         Divider()
-                        Button { sheet = .folder } label: { Label("Папка: " + (f?.name ?? "без папки"), systemImage: "folder") }
-                        Button { sheet = .remind } label: { Label(rem.map { "Напоминание: " + Fmt.remShort($0.date) } ?? "Напомнить", systemImage: "bell") }
+                        Button { sheet = .folder } label: { Label("Папка: " + (f?.name ?? "без папки"), icon: "folder") }
+                        Button { sheet = .remind } label: { Label(rem.map { "Напоминание: " + Fmt.remShort($0.date) } ?? "Напомнить", icon: "bell") }
                         if let promised, promised.amount > 0 {
-                            Button(role: .destructive) { undoPromise(contact.id, promised) } label: { Label("Снять «Ждём оплату»", systemImage: "xmark.circle") }
+                            Button(role: .destructive) { undoPromise(contact.id, promised) } label: { Label("Снять «Ждём оплату»", icon: "xmark.circle") }
                         }
                     }
                     .padding(.horizontal, 60)
@@ -787,9 +787,9 @@ struct ChatView: View {
         } label: {
             HStack(spacing: 2) {
                 if selectMode {
-                    Image(systemName: "xmark").font(.system(size: 17, weight: .semibold))
+                    Image(icon: "xmark").font(.system(size: 17, weight: .semibold))
                 } else {
-                    Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
+                    Image(icon: "chevron.left").font(.system(size: 19, weight: .semibold))
                     if other > 0 {
                         Text(other > 99 ? "99+" : "\(other)").font(Typo.chat(14, .semibold)).monospacedDigit().foregroundStyle(Pal.acc)
                     }
@@ -819,7 +819,7 @@ struct ChatView: View {
             }
             Spacer(minLength: 0)
             Button { store.pinMessage(conv.id, m, false); showChatToast("Сообщение откреплено") } label: {
-                Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(CPal.text3).frame(width: 28, height: 28).contentShape(Rectangle())
+                Image(icon: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(CPal.text3).frame(width: 28, height: 28).contentShape(Rectangle())
             }
             .accessibilityLabel("Открепить")
         }
@@ -835,7 +835,7 @@ struct ChatView: View {
     private func payBar(_ d: Deal, _ contact: Contact) -> some View {
         let overdue = store.isOverdue(d)
         return HStack(spacing: 8) {
-            Image(systemName: "clock").font(.system(size: 13, weight: .semibold)).foregroundStyle(overdue ? Pal.danger : Pal.apricot)
+            Image(icon: "clock").font(.system(size: 13, weight: .semibold)).foregroundStyle(overdue ? Pal.danger : Pal.apricot)
             Text((overdue ? "Просрочено" : "Ждём оплату") + (d.amount > 0 ? " · " + Fmt.money(d.amount, currency: store.currency) : ""))
                 .font(Typo.chat(12.5, .semibold)).foregroundStyle(CPal.text).lineLimit(1)
             if store.surveyOn, store.surveySent(contact.id) { SurveyBadge(compact: true) }
@@ -861,10 +861,10 @@ struct ChatView: View {
     /// Метка в шапке: крестик снимает её с клиента (с «Отменить»).
     private func tagChip(_ t: String, contact: Contact) -> some View {
         HStack(spacing: 4) {
-            if let ic = tagIcon(t) { Image(systemName: ic).font(.system(size: 11, weight: .semibold)) }
+            if let ic = tagIcon(t) { Image(icon: ic).font(.system(size: 11, weight: .semibold)) }
             Text(tagTitle(t)).font(Typo.body(13, .semibold)).lineLimit(1)
             Button { removeTag(t, contact) } label: {
-                Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).frame(width: 18, height: 18).contentShape(Rectangle())
+                Image(icon: "xmark").font(.system(size: 10, weight: .bold)).frame(width: 18, height: 18).contentShape(Rectangle())
             }
             .accessibilityLabel("Снять метку \(tagTitle(t))")
         }
@@ -959,7 +959,7 @@ struct ChatView: View {
     private func intentCard(_ intent: Intent, _ m: Message, _ conv: Conversation, _ contact: Contact) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "sparkle").font(.system(size: 15, weight: .bold)).foregroundStyle(Pal.acc)
+                Image(icon: "sparkle").font(.system(size: 15, weight: .bold)).foregroundStyle(Pal.acc)
                 Text(intent.title).font(Typo.body(14, .semibold)).foregroundStyle(Pal.fg)
                 Spacer()
                 Text("клиент не увидит").font(Typo.body(12)).foregroundStyle(Pal.fg3)
@@ -1000,7 +1000,7 @@ struct ChatView: View {
     /// Правка: плашка над полем ввода, как ответ; отправка сохраняет новый текст.
     private func editBar(_ m: Message) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "pencil").font(.system(size: 15, weight: .semibold)).foregroundStyle(Pal.acc)
+            Image(icon: "pencil").font(.system(size: 15, weight: .semibold)).foregroundStyle(Pal.acc)
             Rectangle().fill(Pal.acc).frame(width: 2.5).clipShape(Capsule())
             VStack(alignment: .leading, spacing: 1) {
                 Text("Изменить сообщение").font(Typo.chat(12, .semibold)).foregroundStyle(Pal.acc)
@@ -1011,7 +1011,7 @@ struct ChatView: View {
                 withAnimation(Springs.ios) { editing = nil }
                 draft = ""
             } label: {
-                Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(CPal.text).frame(width: 32, height: 32).contentShape(Rectangle())
+                Image(icon: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(CPal.text).frame(width: 32, height: 32).contentShape(Rectangle())
             }
             .accessibilityLabel("Не изменять")
         }
@@ -1031,7 +1031,7 @@ struct ChatView: View {
 
     private func replyBar(_ r: Message) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 15)).foregroundStyle(Pal.acc)
+            Image(icon: "arrowshape.turn.up.left.fill").font(.system(size: 15)).foregroundStyle(Pal.acc)
             Rectangle().fill(Pal.acc).frame(width: 3).clipShape(Capsule())
             VStack(alignment: .leading, spacing: 1) {
                 Text(r.isOut ? "Ответ на ваше сообщение" : "Ответ клиенту").font(Typo.body(12, .semibold)).foregroundStyle(Pal.acc)
@@ -1039,7 +1039,7 @@ struct ChatView: View {
             }
             Spacer(minLength: 0)
             Button { withAnimation { replyTo = nil } } label: {
-                Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Pal.fg).frame(width: 32, height: 32).contentShape(Rectangle())
+                Image(icon: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Pal.fg).frame(width: 32, height: 32).contentShape(Rectangle())
             }
             .accessibilityLabel("Не отвечать")
         }
@@ -1053,12 +1053,12 @@ struct ChatView: View {
         let failed: Bool = items.contains { $0.status == "failed" }
         return Button { sheet = .scheduled } label: {
             HStack(spacing: 8) {
-                Image(systemName: failed ? "exclamationmark.circle.fill" : "clock.fill").font(.system(size: 14))
+                Image(icon: failed ? "exclamationmark.circle.fill" : "clock.fill").font(.system(size: 14))
                     .foregroundStyle(failed ? Pal.danger : Pal.acc)
                 Text("Запланировано: \(items.count)").font(Typo.body(13, .semibold)).foregroundStyle(Pal.fg)
                 if let first = items.first { Text("· " + Fmt.whenFull(first.date)).font(Typo.body(13)).foregroundStyle(Pal.fg2).lineLimit(1) }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Pal.fg3)
+                Image(icon: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Pal.fg3)
             }
             .padding(.horizontal, 14).frame(height: 38)
             .contentShape(Rectangle())
@@ -1113,7 +1113,7 @@ struct ChatView: View {
     /// Значок языка в шапке: «🌐 EN». Тап — лист с объяснением и переключателем (перехватывает тап у карточки клиента).
     private func langBadge(_ lang: String) -> some View {
         HStack(spacing: 3) {
-            Image(systemName: "globe").font(.system(size: 9, weight: .semibold))
+            Image(icon: "globe").font(.system(size: 9, weight: .semibold))
             Text(String(lang.prefix(2)).uppercased()).font(Typo.body(10, .semibold))
         }
         .foregroundStyle(store.translateOut ? Pal.page : Pal.fg)
@@ -1134,7 +1134,7 @@ struct ChatView: View {
                 withAnimation(.spring(response: 0.3)) { store.translateOut.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "globe").font(.system(size: 11, weight: .semibold))
+                    Image(icon: "globe").font(.system(size: 11, weight: .semibold))
                     Text(store.translateOut ? "RU → \(code)" : "без перевода").font(Typo.body(12, .medium)).lineLimit(1)
                     ZStack(alignment: store.translateOut ? .trailing : .leading) {
                         Capsule().fill(store.translateOut ? Pal.fg.opacity(0.85) : Pal.fg.opacity(0.2))
@@ -1185,19 +1185,19 @@ struct ChatView: View {
     /// Меню «+» раскрывается прямо над полем, клавиатура остаётся на месте.
     private func plusMenu(canNote: Bool) -> some View {
         Menu {
-            Button { inputFocused = false; sheet = .attach } label: { Label("Камера, фото и видео", systemImage: "photo.on.rectangle") }
-            Button { inputFocused = false; showFiles = true } label: { Label("Файл", systemImage: "doc") }
+            Button { inputFocused = false; sheet = .attach } label: { Label("Камера, фото и видео", icon: "photo.on.rectangle") }
+            Button { inputFocused = false; showFiles = true } label: { Label("Файл", icon: "doc") }
             if canNote {
-                Button { recordNoteHandsFree() } label: { Label("Кружок", systemImage: "video.circle") }
+                Button { recordNoteHandsFree() } label: { Label("Кружок", icon: "video.circle") }
             }
             Divider()
-            Button { inputFocused = false; sheet = .invoice } label: { Label("Счёт", systemImage: "rublesign.circle") }
-            Button { inputFocused = false; sheet = .paid } label: { Label("Записать оплату", systemImage: "checkmark.circle") }
+            Button { inputFocused = false; sheet = .invoice } label: { Label("Счёт", icon: "rublesign.circle") }
+            Button { inputFocused = false; sheet = .paid } label: { Label("Записать оплату", icon: "checkmark.circle") }
             Divider()
-            Button { sheet = .templates } label: { Label("Шаблоны", systemImage: "tag") }
-            Button { openLater() } label: { Label("Отправить позже", systemImage: "clock") }
+            Button { sheet = .templates } label: { Label("Шаблоны", icon: "tag") }
+            Button { openLater() } label: { Label("Отправить позже", icon: "clock") }
         } label: {
-            Image(systemName: "plus").font(.system(size: 21, weight: .regular)).foregroundStyle(Pal.fg)
+            Image(icon: "plus").font(.system(size: 21, weight: .regular)).foregroundStyle(Pal.fg)
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .menuOrder(.fixed)
@@ -1227,7 +1227,7 @@ struct ChatView: View {
                 .accessibilityIdentifier("composer")
             if editing == nil {
                 Button { if hasText { openLater() } else { sheet = .templates } } label: {
-                    Image(systemName: hasText ? "clock" : "tag").font(.system(size: 18)).foregroundStyle(Pal.fg.opacity(0.75))
+                    Image(icon: hasText ? "clock" : "tag").font(.system(size: 18)).foregroundStyle(Pal.fg.opacity(0.75))
                         .contentTransition(.symbolEffect(.replace))
                         .frame(width: 40, height: 44).contentShape(Rectangle())
                 }
@@ -1246,7 +1246,7 @@ struct ChatView: View {
             }
             Spacer(minLength: 4)
             HStack(spacing: 4) {
-                Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
+                Image(icon: "chevron.left").font(.system(size: 13, weight: .semibold))
                 Text("влево — отмена").font(Typo.body(14))
             }
             .foregroundStyle(Pal.fg2.opacity(1 - cancelProgress * 0.7))
@@ -1277,8 +1277,8 @@ struct ChatView: View {
 
     private var lockHint: some View {
         VStack(spacing: 4) {
-            Image(systemName: "lock.fill").font(.system(size: 14, weight: .semibold))
-            Image(systemName: "chevron.up").font(.system(size: 12, weight: .bold))
+            Image(icon: "lock.fill").font(.system(size: 14, weight: .semibold))
+            Image(icon: "chevron.up").font(.system(size: 12, weight: .bold))
         }
         .foregroundStyle(Pal.fg)
         .frame(width: 44, height: 70)
@@ -1292,7 +1292,7 @@ struct ChatView: View {
         if notePhase == .locked {
             HStack(spacing: 10) {
                 Button { cancelNote() } label: {
-                    Image(systemName: "trash").font(.system(size: 17)).foregroundStyle(Pal.danger).frame(width: 36, height: 36).contentShape(Rectangle())
+                    Image(icon: "trash").font(.system(size: 17)).foregroundStyle(Pal.danger).frame(width: 36, height: 36).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Удалить кружок")
                 liveTime(note: true, dot: 9)
@@ -1309,19 +1309,19 @@ struct ChatView: View {
     private var voiceLockedBar: some View {
         HStack(spacing: 10) {
             Button { recorder.cancel() } label: {
-                Image(systemName: "trash").font(.system(size: 17)).foregroundStyle(Pal.danger).frame(width: 36, height: 36).contentShape(Rectangle())
+                Image(icon: "trash").font(.system(size: 17)).foregroundStyle(Pal.danger).frame(width: 36, height: 36).contentShape(Rectangle())
             }
             .accessibilityLabel("Удалить запись")
             liveTime(note: false, dot: 9)
             liveLevels(count: 12).opacity(recorder.paused ? 0.4 : 1).clipped()
             Spacer(minLength: 0)
             Button { recorder.togglePause() } label: {
-                Image(systemName: recorder.paused ? "mic.fill" : "pause.fill").font(.system(size: 14)).foregroundStyle(Pal.fg).frame(width: 34, height: 34)
+                Image(icon: recorder.paused ? "mic.fill" : "pause.fill").font(.system(size: 14)).foregroundStyle(Pal.fg).frame(width: 34, height: 34)
                     .background(Circle().fill(Pal.fg.opacity(0.12)))
             }
             .accessibilityLabel(recorder.paused ? "Продолжить запись" : "Пауза")
             Button { recorder.toPreview() } label: {
-                Image(systemName: "stop.fill").font(.system(size: 14)).foregroundStyle(Pal.fg).frame(width: 34, height: 34)
+                Image(icon: "stop.fill").font(.system(size: 14)).foregroundStyle(Pal.fg).frame(width: 34, height: 34)
                     .background(Circle().fill(Pal.fg.opacity(0.18)))
             }
             .accessibilityLabel("Остановить и прослушать")
@@ -1334,10 +1334,10 @@ struct ChatView: View {
         if notePhase == .preview {
             HStack(spacing: 10) {
                 Button { cancelNote() } label: {
-                    Image(systemName: "trash").font(.system(size: 17)).foregroundStyle(Pal.danger).frame(width: 36, height: 36).contentShape(Rectangle())
+                    Image(icon: "trash").font(.system(size: 17)).foregroundStyle(Pal.danger).frame(width: 36, height: 36).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Удалить кружок")
-                Image(systemName: "video.circle.fill").font(.system(size: 20)).foregroundStyle(Pal.acc)
+                Image(icon: "video.circle.fill").font(.system(size: 20)).foregroundStyle(Pal.acc)
                 Text("Кружок готов").font(Typo.body(15, .medium)).foregroundStyle(Pal.fg)
                 Spacer(minLength: 0)
                 Text(durationText(cam.elapsed)).font(Typo.body(14, .medium)).monospacedDigit().foregroundStyle(Pal.fg2)
@@ -1352,11 +1352,11 @@ struct ChatView: View {
     private var voicePreviewBar: some View {
         HStack(spacing: 10) {
             Button { recorder.cancel() } label: {
-                Image(systemName: "trash").font(.system(size: 17)).foregroundStyle(Pal.danger).frame(width: 36, height: 36).contentShape(Rectangle())
+                Image(icon: "trash").font(.system(size: 17)).foregroundStyle(Pal.danger).frame(width: 36, height: 36).contentShape(Rectangle())
             }
             .accessibilityLabel("Удалить запись")
             Button { recorder.togglePlay() } label: {
-                Image(systemName: recorder.playing ? "pause.fill" : "play.fill").font(.system(size: 14)).foregroundStyle(Pal.onAcc)
+                Image(icon: recorder.playing ? "pause.fill" : "play.fill").font(.system(size: 14)).foregroundStyle(Pal.onAcc)
                     .frame(width: 32, height: 32).background(Circle().fill(Pal.acc))
             }
             .accessibilityLabel(recorder.playing ? "Пауза" : "Прослушать")
@@ -1378,7 +1378,7 @@ struct ChatView: View {
         let filled: Bool = sendMode || recording
         let recIcon: String = notePhase == .recording ? "video.fill" : "mic.fill"
         return ZStack {
-            Image(systemName: recording ? recIcon : icon)
+            Image(icon: recording ? recIcon : icon)
                 .font(.system(size: 19, weight: sendMode ? .bold : .regular))
                 .foregroundStyle(filled ? Pal.onAcc : Pal.page)
                 .contentTransition(.symbolEffect(.replace))
@@ -1711,7 +1711,7 @@ struct ChatView: View {
 
     private func noteControl(icon: String, label: String, tint: Color = .white, fill: Color? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(tint)
+            Image(icon: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(tint)
                 .frame(width: 44, height: 44)
                 .background(Circle().fill(fill ?? Color(red: 24 / 255, green: 36 / 255, blue: 40 / 255).opacity(0.72)))
                 .contentShape(Circle())
@@ -2170,7 +2170,7 @@ struct Bubble: View {
         }
         .overlay(alignment: .trailing) {
             if swipe < -8 {
-                Image(systemName: "arrowshape.turn.up.left.fill")
+                Image(icon: "arrowshape.turn.up.left.fill")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(swipe < -50 ? Pal.onAcc : Pal.acc)
                     .frame(width: 32, height: 32)
@@ -2219,19 +2219,19 @@ struct Bubble: View {
                 ForEach(["😂", "👌", "🤝", "😢", "🎉", "👏"], id: \.self) { e in
                     Button { onReact(mine == e ? nil : e) } label: { Text(e) }
                 }
-                if mine != nil { Button(role: .destructive) { onReact(nil) } label: { Label("Убрать реакцию", systemImage: "xmark") } }
-            } label: { Label("Ещё реакции", systemImage: "face.smiling") }
+                if mine != nil { Button(role: .destructive) { onReact(nil) } label: { Label("Убрать реакцию", icon: "xmark") } }
+            } label: { Label("Ещё реакции", icon: "face.smiling") }
         }
-        Button { onReply() } label: { Label("Ответить", systemImage: "arrowshape.turn.up.left") }
-        Button { onPin() } label: { Label(pinned ? "Открепить" : "Закрепить", systemImage: pinned ? "pin.slash" : "pin") }
+        Button { onReply() } label: { Label("Ответить", icon: "arrowshape.turn.up.left") }
+        Button { onPin() } label: { Label(pinned ? "Открепить" : "Закрепить", icon: pinned ? "pin.slash" : "pin") }
         if !message.body.isEmpty {
-            Button { UIPasteboard.general.string = message.body } label: { Label("Скопировать", systemImage: "doc.on.doc") }
+            Button { UIPasteboard.general.string = message.body } label: { Label("Скопировать", icon: "doc.on.doc") }
         }
         if let i = atts.firstIndex(where: { $0.kind == "image" || $0.kind == "video" }) {
-            Button { onOpenMedia(i) } label: { Label("Открыть", systemImage: "arrow.up.left.and.arrow.down.right") }
+            Button { onOpenMedia(i) } label: { Label("Открыть", icon: "arrow.up.left.and.arrow.down.right") }
         }
         if canUnsend {
-            Button(role: .destructive) { onDelete() } label: { Label("Удалить у всех", systemImage: "trash") }
+            Button(role: .destructive) { onDelete() } label: { Label("Удалить у всех", icon: "trash") }
         }
     }
 
@@ -2266,8 +2266,8 @@ struct Bubble: View {
             if out {
                 switch sendState {
                 case .sent: ReadTicks(read: read, size: 10).foregroundStyle(Pal.acc)
-                case .sending: Image(systemName: "clock").font(.system(size: 9.5, weight: .medium)).accessibilityLabel("Отправляется")
-                case .failed: Image(systemName: "exclamationmark.circle.fill").font(.system(size: 11)).foregroundStyle(Pal.danger).accessibilityLabel("Не отправлено")
+                case .sending: Image(icon: "clock").font(.system(size: 9.5, weight: .medium)).accessibilityLabel("Отправляется")
+                case .failed: Image(icon: "exclamationmark.circle.fill").font(.system(size: 11)).foregroundStyle(Pal.danger).accessibilityLabel("Не отправлено")
                 }
             }
         }
@@ -2290,7 +2290,7 @@ struct Bubble: View {
                 if let tr = message.translation, !tr.text.isEmpty, !Self.sameText(tr.text, message.text ?? "") {
                     VStack(alignment: .leading, spacing: 5) {
                         Rectangle().fill(CPal.separator).frame(height: 0.75)
-                        (Text(Image(systemName: "character.bubble")).foregroundColor(Pal.acc) + Text("  " + (out ? "вы написали: " : "")) + Text(ChatLinks.text(tr.text)))
+                        (Text(Image(icon: "character.bubble")).foregroundColor(Pal.acc) + Text("  " + (out ? "вы написали: " : "")) + Text(ChatLinks.text(tr.text)))
                             .font(Typo.chat(12.8))
                             .tint(Pal.acc)
                             .foregroundStyle(out ? CPal.bubOutMeta : CPal.text2)
@@ -2330,7 +2330,7 @@ struct Bubble: View {
                     } else {
                         placeholder("video")
                     }
-                    Image(systemName: "play.fill").font(.system(size: 24)).foregroundStyle(Pal.fg)
+                    Image(icon: "play.fill").font(.system(size: 24)).foregroundStyle(Pal.fg)
                         .frame(width: 54, height: 54).background(Circle().fill(Color.black.opacity(0.35)))
                 }
                 .frame(width: a.round == true ? 190 : 230, height: a.round == true ? 190 : 150)
@@ -2355,7 +2355,7 @@ struct Bubble: View {
                         RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Pal.acc)
                         if loadingFile { ProgressView().tint(Pal.onAcc) } else {
                             VStack(spacing: 1) {
-                                Image(systemName: "doc.text.fill").font(.system(size: 15))
+                                Image(icon: "doc.text.fill").font(.system(size: 15))
                                 Text(ext).font(Typo.chat(8.5, .bold)).lineLimit(1).minimumScaleFactor(0.6)
                             }
                             .foregroundStyle(Pal.onAcc)
@@ -2381,7 +2381,7 @@ struct Bubble: View {
     private func placeholder(_ icon: String) -> some View {
         ZStack {
             LinearGradient(colors: [Pal.sky.opacity(0.35), Color(hex: 0xFFB8D6).opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            Image(systemName: icon).font(.system(size: 26)).foregroundStyle(Pal.fg)
+            Image(icon: icon).font(.system(size: 26)).foregroundStyle(Pal.fg)
         }
     }
 
@@ -2434,7 +2434,7 @@ struct ChatTranslateHint: View {
         ZStack {
             Color.black.opacity(0.45).ignoresSafeArea().onTapGesture(perform: done)
             VStack(alignment: .leading, spacing: 12) {
-                Image(systemName: "globe").font(.system(size: 26, weight: .semibold))
+                Image(icon: "globe").font(.system(size: 26, weight: .semibold))
                 Text("Пишите по-русски").font(Typo.display(20))
                 Text("Сообщения клиента переводятся на русский, а ваш ответ уйдёт на \(langName) автоматически. Перевод выключается значком языка в шапке чата.")
                     .font(Typo.body(15)).foregroundStyle(.white.opacity(0.8)).lineSpacing(3)

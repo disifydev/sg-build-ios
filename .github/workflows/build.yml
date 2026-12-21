@@ -47,6 +47,8 @@ jobs:
         run: |
           xcodebuild -version
           brew install xcodegen >/dev/null 2>&1 || brew install xcodegen
+          # глаз нарисован шейдером: в Xcode 26 компилятор Metal ставится отдельно
+          xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
           echo "BUILD_NUMBER=$((BUILD_BASE + GITHUB_RUN_NUMBER))" >> $GITHUB_ENV
 
       - name: Сборка для симулятора
@@ -254,6 +256,9 @@ jobs:
       - name: Снимок 55-chat-up (кнопка вниз)
         timeout-minutes: 2
         run: bash tools/shot.sh 55-chat-up -fixture -screen chat-up -scrollto m0_1
+      - name: Снимок 60-splash (заставка с глазом)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 60-splash -fixture -screen splash
       - name: Снимок 57-chat-link (превью ссылки при наборе)
         timeout-minutes: 2
         run: bash tools/shot.sh 57-chat-link -fixture -screen chat-link

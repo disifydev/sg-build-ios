@@ -113,7 +113,7 @@ struct RowIcon: View {
     let system: String
     let color: Color
     var body: some View {
-        Image(systemName: system)
+        Image(icon: system)
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: 30, height: 30)
@@ -183,7 +183,7 @@ struct CircleButton: View {
     let action: () -> Void
     var body: some View {
         Button(action: { haptic(); action() }) {
-            Image(systemName: system)
+            Image(icon: system)
                 .font(.system(size: iconSize, weight: .semibold))
                 .foregroundStyle(Pal.fg)
                 .frame(width: size, height: size)
@@ -232,7 +232,7 @@ struct NavRow: View {
                     Text(value).font(Typo.body(17)).foregroundStyle(Pal.fg2).lineLimit(1)
                 }
                 if chevron {
-                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Pal.fg3)
+                    Image(icon: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Pal.fg3)
                 }
             }
             .contentShape(Rectangle())
@@ -299,7 +299,7 @@ extension TabHeader where Trailing == EmptyView {
 struct GlassIcon: View {
     let system: String
     var body: some View {
-        Image(systemName: system).font(.system(size: 18, weight: .medium)).foregroundStyle(Pal.fg)
+        Image(icon: system).font(.system(size: 18, weight: .medium)).foregroundStyle(Pal.fg)
             .frame(width: 44, height: 44).contentShape(Circle())
             .glass(.light, in: Circle(), interactive: true)
     }

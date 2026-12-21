@@ -49,7 +49,7 @@ struct PaymentsView: View {
                     .padding(.top, 16)
                 if groups.isEmpty {
                     VStack(spacing: 8) {
-                        Image(systemName: "creditcard").font(.system(size: 30)).foregroundStyle(Pal.fg3)
+                        Image(icon: "creditcard").font(.system(size: 30)).foregroundStyle(Pal.fg3)
                         Text(filter == "all" ? "Платежей пока нет" : "Здесь пусто").font(Typo.body(17, .semibold)).foregroundStyle(Pal.fg)
                         Text("Выставьте счёт из чата (скрепка → «Счёт») или запишите оплату кнопкой «+».")
                             .font(Typo.body(15)).foregroundStyle(Pal.fg2).multilineTextAlignment(.center)
@@ -76,12 +76,12 @@ struct PaymentsView: View {
         .tabHeader {
             TabHeader(title: "Оплаты") {
                 Menu {
-                    Button { invoice = true } label: { Label("Выставить счёт", systemImage: "doc.text") }
-                    Button { newPay = true } label: { Label("Записать оплату", systemImage: "checkmark.circle") }
+                    Button { invoice = true } label: { Label("Выставить счёт", icon: "doc.text") }
+                    Button { newPay = true } label: { Label("Записать оплату", icon: "checkmark.circle") }
                     Divider()
-                    Button { store.open(.billing) } label: { Label("Реквизиты и услуги", systemImage: "slider.horizontal.3") }
+                    Button { store.open(.billing) } label: { Label("Реквизиты и услуги", icon: "slider.horizontal.3") }
                 } label: {
-                    Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(Pal.onAcc)
+                    Image(icon: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(Pal.onAcc)
                         .frame(width: 44, height: 44).background(Circle().fill(Pal.acc)).contentShape(Circle())
                 }
                 .accessibilityLabel("Добавить оплату или счёт")
@@ -185,7 +185,7 @@ struct PaymentRow: View {
             if store.surveyOn {
                 let sent = store.surveySent(deal.contactId)
                 Button { Task { await store.toggleSurvey(deal.contactId) } } label: {
-                    Label(sent ? "Снять «Анкета отправлена»" : "Анкета отправлена", systemImage: sent ? "doc.badge.ellipsis" : "doc.text")
+                    Label(sent ? "Снять «Анкета отправлена»" : "Анкета отправлена", icon: sent ? "doc.badge.ellipsis" : "doc.text")
                 }
             }
         }
@@ -227,7 +227,7 @@ struct PaymentSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                    Button { dismiss() } label: { Image(icon: "xmark") }
                 }
             }
         }
@@ -320,7 +320,7 @@ struct PaymentSheet: View {
             GroupRow(first: first) {
                 Text(t).foregroundStyle(color)
                 Spacer()
-                Image(systemName: icon).font(.system(size: 16)).foregroundStyle(color)
+                Image(icon: icon).font(.system(size: 16)).foregroundStyle(color)
             }
             .contentShape(Rectangle())
         }
@@ -381,11 +381,11 @@ struct MethodPicker: View {
         let cur = methodId.flatMap { book.method($0) } ?? (allowDefault ? nil : book.defaultMethod)
         Menu {
             if allowDefault {
-                Button { methodId = nil } label: { Label("Основной способ", systemImage: methodId == nil ? "checkmark" : "star") }
+                Button { methodId = nil } label: { Label("Основной способ", icon: methodId == nil ? "checkmark" : "star") }
             }
             ForEach(book.methods) { m in
                 Button { methodId = m.id } label: {
-                    if cur?.id == m.id && !(allowDefault && methodId == nil) { Label(m.name + " · " + m.masked, systemImage: "checkmark") }
+                    if cur?.id == m.id && !(allowDefault && methodId == nil) { Label(m.name + " · " + m.masked, icon: "checkmark") }
                     else { Text(m.name + " · " + m.masked) }
                 }
             }
@@ -394,7 +394,7 @@ struct MethodPicker: View {
                 Text(allowDefault && methodId == nil ? "Основной способ" : (cur.map { $0.name + " · " + $0.masked } ?? "Нет способа оплаты"))
                     .font(Typo.body(17)).foregroundStyle(Pal.fg).lineLimit(1)
                 Spacer()
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
+                Image(icon: "chevron.up.chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
             }
             .padding(.horizontal, 16).frame(height: 50)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Pal.card2))
@@ -456,7 +456,7 @@ struct InvoiceSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                    Button { dismiss() } label: { Image(icon: "xmark") }
                 }
             }
             .navigationDestination(isPresented: $billing) { BillingView(inSheet: true) }
@@ -468,7 +468,7 @@ struct InvoiceSheet: View {
     private var noMethods: some View {
         VStack(spacing: 12) {
             Spacer()
-            Image(systemName: "creditcard.and.123").font(.system(size: 40)).foregroundStyle(Pal.acc)
+            Image(icon: "creditcard.and.123").font(.system(size: 40)).foregroundStyle(Pal.acc)
             Text("Добавьте реквизиты").font(Typo.display(22)).foregroundStyle(Pal.fg)
             Text("Счёт уходит клиенту вместе с номером для перевода, картой или ссылкой на оплату. Добавьте способ один раз, дальше он подставится сам.")
                 .font(Typo.body(15)).foregroundStyle(Pal.fg2).multilineTextAlignment(.center).padding(.horizontal, 24)
@@ -493,7 +493,7 @@ struct InvoiceSheet: View {
                             Text(conv.map { store.name(store.contact($0.contactId)) } ?? "Выберите клиента").font(Typo.body(17))
                                 .foregroundStyle(conv == nil ? Pal.fg3 : Pal.fg)
                             Spacer()
-                            Image(systemName: "chevron.up.chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
+                            Image(icon: "chevron.up.chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
                         }
                         .padding(.horizontal, 16).frame(height: 50)
                         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Pal.card2))
@@ -625,7 +625,7 @@ struct NewPaymentSheet: View {
                                 Text(cid.map { store.name(store.contact($0)) } ?? "Выберите клиента").font(Typo.body(17))
                                     .foregroundStyle(cid == nil ? Pal.fg3 : Pal.fg)
                                 Spacer()
-                                Image(systemName: "chevron.up.chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
+                                Image(icon: "chevron.up.chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
                             }
                             .padding(.horizontal, 16).frame(height: 50)
                             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Pal.card2))
@@ -662,7 +662,7 @@ struct NewPaymentSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                    Button { dismiss() } label: { Image(icon: "xmark") }
                 }
             }
         }
@@ -727,19 +727,19 @@ struct BillingView: View {
                                 }
                                 Spacer(minLength: 6)
                                 if m.isDefault { Text("Основной").font(Typo.body(15)).foregroundStyle(Pal.fg2) }
-                                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Pal.fg3)
+                                Image(icon: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Pal.fg3)
                             }
                             .padding(.vertical, 4)
                         }
                         .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) { deleting = m } label: { Label("Удалить", systemImage: "trash") }
+                            Button(role: .destructive) { deleting = m } label: { Label("Удалить", icon: "trash") }
                             if !m.isDefault {
-                                Button { book.makeDefault(m) } label: { Label("Основной", systemImage: "star") }.tint(Pal.orange)
+                                Button { book.makeDefault(m) } label: { Label("Основной", icon: "star") }.tint(Pal.orange)
                             }
                         }
                     }
                     Button { newMethod = true } label: {
-                        Label("Добавить способ оплаты", systemImage: "plus").font(Typo.body(17)).foregroundStyle(Pal.acc)
+                        Label("Добавить способ оплаты", icon: "plus").font(Typo.body(17)).foregroundStyle(Pal.acc)
                     }
                     .accessibilityIdentifier("pm-add")
                 } header: {
@@ -762,7 +762,7 @@ struct BillingView: View {
                             .padding(.vertical, 4)
                         }
                         .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) { Task { await store.removeService(p) } } label: { Label("Удалить", systemImage: "trash") }
+                            Button(role: .destructive) { Task { await store.removeService(p) } } label: { Label("Удалить", icon: "trash") }
                         }
                     }
                     .onMove { from, to in
@@ -772,7 +772,7 @@ struct BillingView: View {
                         if !store.fixture { Task { await store.act(["type": "reorderProducts", "ids": ids]) } }
                     }
                     Button { newService = true } label: {
-                        Label("Создать услугу", systemImage: "plus").font(Typo.body(17)).foregroundStyle(Pal.acc)
+                        Label("Создать услугу", icon: "plus").font(Typo.body(17)).foregroundStyle(Pal.acc)
                     }
                     .accessibilityIdentifier("svc-add")
                 } header: {
@@ -887,7 +887,7 @@ struct PayMethodSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                    Button { dismiss() } label: { Image(icon: "xmark") }
                 }
             }
         }
@@ -1003,7 +1003,7 @@ struct ServiceSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                    Button { dismiss() } label: { Image(icon: "xmark") }
                 }
             }
         }
