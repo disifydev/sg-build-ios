@@ -245,6 +245,18 @@ jobs:
       - name: Снимок 52-invoice-nopm (счёт без реквизитов)
         timeout-minutes: 2
         run: bash tools/shot.sh 52-invoice-nopm -fixture -screen payments -invoice -nopm
+      - name: Снимок 53-chat-new (черта «Новые сообщения»)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 53-chat-new -fixture -screen chat-new
+      - name: Снимок 54-chat-sending (отправляется и не ушло)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 54-chat-sending -fixture -screen chat-sending
+      - name: Снимок 55-chat-up (кнопка вниз)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 55-chat-up -fixture -screen chat-up -scrollto m0_1
+      - name: Снимок 56-newchat (новый чат)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 56-newchat -fixture -newchat
 
       # промо-кадры App Store не должны мешать загрузке в TestFlight: если зависнут, идём дальше
       - name: Снимки для App Store (6.9 дюйма)
