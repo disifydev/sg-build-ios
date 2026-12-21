@@ -300,7 +300,11 @@ struct ChatView: View {
                         },
                         onInvoice: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .invoice } },
                         onTemplate: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .templates } },
-                        onPaid: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .paid } })
+                        onPaid: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .paid } },
+                        onResend: { a in
+                            sheet = nil
+                            Task { if await store.send(conv.id, text: "", attachments: [a]) { store.show("Файл отправлен") } }
+                        })
                         .id(conv.id)
                 }
             }
@@ -2470,6 +2474,6 @@ private struct ChatBottomHeightKey: PreferenceKey {
 struct Isolated<Key: Equatable, Content: View>: View, Equatable {
     let key: Key
     @ViewBuilder let content: () -> Content
-    nonisolated static func == (a: Isolated, b: Isolated) -> Bool { a.key == b.key }
+    static func == (a: Isolated, b: Isolated) -> Bool { a.key == b.key }
     var body: some View { content() }
 }

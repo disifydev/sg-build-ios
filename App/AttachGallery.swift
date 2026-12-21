@@ -60,6 +60,8 @@ struct AttachGallerySheet: View {
     let onInvoice: () -> Void
     let onTemplate: () -> Void
     var onPaid: () -> Void = {}
+    /// отправить ещё раз файл, который уже лежит на сервере
+    var onResend: (Attachment) -> Void = { _ in }
 
     enum Tab: String, CaseIterable { case gallery = "Галерея", file = "Файл", invoice = "Счёт", paid = "Оплатил", template = "Шаблон" }
 
@@ -405,15 +407,45 @@ struct AttachGallerySheet: View {
             }
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(CPal.elevated.opacity(0.8)))
             .padding(.horizontal, 14)
-            Spacer()
+            let recent = recentFiles
+            if recent.isEmpty { Spacer() } else {
+                Text("Недавно отправленные").font(Typo.chat(13, .semibold)).foregroundStyle(CPal.text2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 28).padding(.top, 20).padding(.bottom, 8)
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(recent.enumerated()), id: \.element) { i, a in
+                            if i > 0 { Rectangle().fill(CPal.separator).frame(height: 0.5).padding(.leading, 52) }
+                            fileRow("doc", a.name ?? "Файл") { onResend(a) }
+                        }
+                    }
+                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(CPal.elevated.opacity(0.8)))
+                    .padding(.horizontal, 14).padding(.bottom, 90)
+                }
+            }
         }
+    }
+
+    /// До восьми последних своих файлов из всех чатов, каждый по одному разу.
+    private var recentFiles: [Attachment] {
+        let sent = store.state.conversations.flatMap { c in
+            c.messages.filter(\.isOut).flatMap { m in (m.attachments ?? []).filter { $0.kind == "file" && $0.mediaId != nil }.map { (m.at, $0) } }
+        }
+        .sorted { $0.0 > $1.0 }
+        var seen = Set<String>()
+        var out: [Attachment] = []
+        for (_, a) in sent where seen.insert(a.name ?? a.url).inserted {
+            out.append(a)
+            if out.count == 8 { break }
+        }
+        return out
     }
 
     private func fileRow(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {
         Button { haptic(); action() } label: {
             HStack(spacing: 14) {
                 Image(systemName: icon).font(.system(size: 18)).foregroundStyle(Pal.acc).frame(width: 24)
-                Text(title).font(Typo.chat(16)).foregroundStyle(CPal.text)
+                Text(title).font(Typo.chat(16)).foregroundStyle(CPal.text).lineLimit(1).truncationMode(.middle)
                 Spacer()
             }
             .padding(.horizontal, 14).frame(height: 50)

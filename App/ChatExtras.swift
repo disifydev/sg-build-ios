@@ -194,7 +194,7 @@ enum ChatLinks {
             guard let link, ["http", "https", "mailto", "tel"].contains(link.scheme?.lowercased() ?? ""),
                   let r = Range(m.range, in: s), let ar = Range(r, in: out) else { continue }
             out[ar].link = link
-            out[ar].underlineStyle = .single
+            out[ar].underlineStyle = Text.LineStyle.single
         }
         if cache.count > 1500 { cache.removeAll(keepingCapacity: true) }
         cache[s] = out
