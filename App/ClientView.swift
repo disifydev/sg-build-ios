@@ -92,7 +92,9 @@ struct ClientView: View {
     /// Профиль клиента от ИИ: кто пишет, класс, занятия, сводка; неуверенные догадки — «проверьте».
     @ViewBuilder private func aiBlock(_ c: Contact) -> some View {
         if let p = store.aiProfiles[c.id] {
-            let rows: [(String, AIField?)] = [("Кто пишет", p.role), ("Класс", p.grade), ("Занятия", p.lessonType), ("Группа", p.groupName)]
+            let rows: [(String, AIField?)] = store.tutorOn
+                ? [("Кто пишет", p.role), ("Класс", p.grade), ("Занятия", p.lessonType), ("Группа", p.groupName)]
+                : [("Кто пишет", p.role), ("Занятия", p.lessonType)]
             let shown = rows.filter { !($0.1?.value ?? "").isEmpty }
             if !shown.isEmpty || !(p.summary ?? "").isEmpty {
                 Cap("Профиль от ИИ")
@@ -227,6 +229,8 @@ struct ClientView: View {
                     }
                     .padding(.top, 18)
 
+                    // классы и группы — только с включёнными функциями репетитора
+                    if store.tutorOn {
                     Cap("Класс и группа")
                     VStack(alignment: .leading, spacing: 10) {
                         FlowLayout(spacing: 8) {
@@ -263,6 +267,7 @@ struct ClientView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .glassRect(24)
                     .animation(.spring(response: 0.3, dampingFraction: 0.85), value: newCollection)
+                    }
 
                     Cap("Статистика")
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
@@ -323,6 +328,22 @@ struct ClientView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(RowPressStyle())
+                        if store.surveyOn {
+                            let sent = store.surveySent(c.id)
+                            Button { Task { await store.toggleSurvey(c.id) } } label: {
+                                GroupRow {
+                                    Image(systemName: sent ? "doc.text.fill" : "doc.text").font(.system(size: 16))
+                                        .foregroundStyle(sent ? Pal.mint : Pal.fg2)
+                                    Text("Анкета отправлена").font(Typo.body(16, .semibold)).foregroundStyle(Pal.fg)
+                                    Spacer()
+                                    Image(systemName: sent ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
+                                        .foregroundStyle(sent ? Pal.mint : Pal.fg3)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(RowPressStyle())
+                            .accessibilityLabel(sent ? "Анкета отправлена, нажми, чтобы снять" : "Отметить: анкета отправлена")
+                        }
                         ForEach(deals.suffix(4).reversed()) { d in
                             dealRow(d, contactId: c.id, cur: cur)
                         }
@@ -422,14 +443,15 @@ struct ClientView: View {
                         if store.inBook(c) {
                             GroupRow {
                                 Image(systemName: "person.crop.circle.badge.checkmark").foregroundStyle(Pal.acc)
-                                Text("В контактах телефона").foregroundStyle(Pal.fg)
+                                Text("Имя из контактов телефона").foregroundStyle(Pal.fg)
                                 Spacer()
                             }
-                        } else {
-                            Button { store.addToBook(c) } label: {
+                        } else if store.bookAccess != true {
+                            // имена из записной книжки подставляются сами, нужен только доступ
+                            Button { store.setContactsOn(true) } label: {
                                 GroupRow {
-                                    Image(systemName: "person.crop.circle.badge.plus").foregroundStyle(Pal.acc)
-                                    Text("Добавить в контакты").font(Typo.body(16, .semibold)).foregroundStyle(Pal.acc)
+                                    Image(systemName: "person.crop.circle.badge.checkmark").foregroundStyle(Pal.acc)
+                                    Text("Подтягивать имена из контактов").font(Typo.body(16, .semibold)).foregroundStyle(Pal.acc)
                                     Spacer()
                                 }
                                 .contentShape(Rectangle())

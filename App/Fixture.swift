@@ -20,17 +20,17 @@ enum Fixture {
         let people: [P] = [
             P(name: "Анна Белова", handle: "annabel", net: "telegram", folder: "f_new", tags: ["VIP"], phone: nil,
               msgs: [("in", "Здравствуйте! Сколько стоит курс?", 50)], unread: 1),
-            P(name: "+7 988 473-73-30", handle: "+79884737330", net: "whatsapp", folder: "f_talking", tags: [], phone: "+79884737330",
+            P(name: "+7 900 000-00-11", handle: "+79000000011", net: "whatsapp", folder: "f_talking", tags: [], phone: "+79000000011",
               msgs: [("in", "Добрый день, можно записаться на четверг?", 300), ("out", "Здравствуйте! Да, в 15:00 свободно", 290), ("in", "Отлично, оплачу завтра", 280)], unread: 0),
-            P(name: "On Gayrimenkul", handle: "+905301112233", net: "whatsapp", folder: "f_talking", tags: ["Турция"], phone: "+905301112233",
+            P(name: "On Gayrimenkul", handle: "+905000000001", net: "whatsapp", folder: "f_talking", tags: ["Турция"], phone: "+905000000001",
               msgs: [("out", "Merhaba, On Gayrimenkul! 👋 Google'da firmanızı gördük", 1500)], unread: 0),
             P(name: "Мария Орлова", handle: "m_orlova", net: "telegram", folder: "f_thinking", tags: ["Сайт"], phone: nil,
               msgs: [("out", "Отправила программу и цены", 3000), ("in", "Спасибо, я подумаю до пятницы", 2900)], unread: 0),
-            P(name: "Lena Ekicioğlu", handle: "+905551234567", net: "whatsapp", folder: "f_talking", tags: ["Турция"], phone: "+905551234567",
+            P(name: "Lena Ekicioğlu", handle: "+905000000002", net: "whatsapp", folder: "f_talking", tags: ["Турция"], phone: "+905000000002",
               msgs: [("out", "Merhaba! Sitenizi inceledik", 4000), ("in", "Lena İnşaat ile iletişime geçtiğiniz için teşekkür ederiz", 3990)], unread: 1),
-            P(name: "Павел Смирнов", handle: "psmirnov", net: "telegram", folder: "f_paid", tags: ["VIP"], phone: "+79161234567",
+            P(name: "Павел Смирнов", handle: "psmirnov", net: "telegram", folder: "f_paid", tags: ["VIP"], phone: "+79000000012",
               msgs: [("in", "Оплатил, проверьте", 6000), ("out", "Спасибо за оплату! Всё получили.", 5990)], unread: 0),
-            P(name: "Emir Yapı", handle: "+905339998877", net: "whatsapp", folder: "f_talking", tags: [], phone: "+905339998877",
+            P(name: "Emir Yapı", handle: "+905000000003", net: "whatsapp", folder: "f_talking", tags: [], phone: "+905000000003",
               msgs: [("out", "Merhaba, Emir Yapı! 👋", 9000)], unread: 0),
             P(name: "Ольга Тихонова", handle: "olgat", net: "telegram", folder: "f_later", tags: [], phone: nil,
               msgs: [("in", "Скиньте реквизиты, переведу в понедельник", 12000), ("out", "Отправляю реквизиты для оплаты", 11990)], unread: 0),
@@ -56,9 +56,9 @@ enum Fixture {
         s.state = AppState(
             workspace: WorkspaceInfo(currency: "RUB", translate: true),
             channels: [
-                Channel(id: "ch_whatsapp", type: "whatsapp", mode: "qr", name: "WhatsApp +905077748057", status: "connected", error: nil),
-                Channel(id: "ch_threads", type: "threads", mode: nil, name: "@disifydev", status: "connected", error: nil),
-                Channel(id: "ch_telegram", type: "telegram", mode: "mtproto", name: "@disifydev", status: "connected", error: nil),
+                Channel(id: "ch_whatsapp", type: "whatsapp", mode: "qr", name: "WhatsApp +7 900 000-00-10", status: "connected", error: nil),
+                Channel(id: "ch_threads", type: "threads", mode: nil, name: "@sguardo_demo", status: "connected", error: nil),
+                Channel(id: "ch_telegram", type: "telegram", mode: "mtproto", name: "@sguardo_demo", status: "connected", error: nil),
             ],
             folders: folders, contacts: contacts, conversations: convs,
             deals: [
@@ -121,7 +121,7 @@ enum Fixture {
                                         lessonType: AIField(value: "group", confidence: 0.8, manual: nil), groupName: nil,
                                         summary: "Мама ученика 11 класса, готовятся к ЕГЭ по математике, удобно по вечерам.")]
         s.bookAccess = true
-        s.bookNames = [PhoneBook.key("+79884737330"): "Ирина Белова"]
+        s.bookNames = [PhoneBook.key("+79000000011"): "Ирина Белова"]
         let cal = Calendar.current
         let today = cal.startOfDay(for: now)
         func lessonAt(_ day: Int, _ h: Int, _ m: Int, _ mins: Int, _ cid: String, _ conv: String, _ subj: String, _ id: String, series: String? = nil) -> Lesson {
@@ -169,7 +169,7 @@ enum Fixture {
                 s.chatSelecting = true
                 s.chatSelected = ["v1", "v4"]
                 s.chatBatchFolderSheet = true
-            case "chat-tg", "chat-draft", "chat-sched", "chat-scheduled", "chat-pin", "chat-reply", "chat-voice", "chat-preview", "viewer", "note", "note-rec", "note-lock", "chat-voice-rec": s.chatsPath = [.chat("v0")]
+            case "chat-tg", "chat-new", "chat-sending", "chat-up", "chat-draft", "chat-sched", "chat-scheduled", "chat-pin", "chat-reply", "chat-voice", "chat-preview", "viewer", "note", "note-rec", "note-lock", "chat-voice-rec": s.chatsPath = [.chat("v0")]
             case "client": s.chatsPath = [.client("c5")]
             case "client-materials": s.chatsPath = [.client("c0")]
             case "folders": s.tab = .profile; s.profilePath = [.folders]

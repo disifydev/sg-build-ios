@@ -172,3 +172,129 @@ struct HeaderTyping: View {
         .accessibilityLabel(kind == "recording" ? "Клиент записывает голосовое" : "Клиент печатает")
     }
 }
+
+// MARK: - ссылки в тексте
+
+/// Ссылки, почта и телефоны в сообщении нажимаются. Разбор один раз на текст: лента прокручивается без пауз.
+@MainActor
+enum ChatLinks {
+    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue | NSTextCheckingResult.CheckingType.phoneNumber.rawValue)
+    private static var cache: [String: AttributedString] = [:]
+
+    static func text(_ s: String) -> AttributedString {
+        if let hit = cache[s] { return hit }
+        var out = AttributedString(s)
+        for m in detector?.matches(in: s, range: NSRange(s.startIndex..., in: s)) ?? [] {
+            var link = m.url
+            if link == nil, let p = m.phoneNumber {
+                let digits = p.filter { $0.isNumber || $0 == "+" }
+                // короткие числа (цены, коды) телефоном не считаем
+                if digits.filter(\.isNumber).count >= 10 { link = URL(string: "tel:" + digits) }
+            }
+            guard let link, ["http", "https", "mailto", "tel"].contains(link.scheme?.lowercased() ?? ""),
+                  let r = Range(m.range, in: s), let ar = Range(r, in: out) else { continue }
+            out[ar].link = link
+            out[ar].underlineStyle = .single
+        }
+        if cache.count > 1500 { cache.removeAll(keepingCapacity: true) }
+        cache[s] = out
+        return out
+    }
+}
+
+// MARK: - пометки о новых сообщениях
+
+/// Черта перед первым непрочитанным.
+struct NewMessagesMark: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            Rectangle().fill(Pal.acc.opacity(0.35)).frame(height: 1)
+            Text("Новые сообщения").font(Typo.chat(12.5, .semibold)).foregroundStyle(Pal.acc).fixedSize()
+            Rectangle().fill(Pal.acc.opacity(0.35)).frame(height: 1)
+        }
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// «Вниз»: стеклянный круг со счётчиком пришедшего, пока читали историю.
+struct ScrollDownButton: View {
+    let count: Int
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "chevron.down").font(.system(size: 17, weight: .semibold)).foregroundStyle(CPal.text)
+                .frame(width: 44, height: 44).contentShape(Circle())
+        }
+        .buttonStyle(PressStyle())
+        .glass(.light, in: Circle(), interactive: true)
+        .overlay(alignment: .top) {
+            if count > 0 {
+                Text(count > 99 ? "99+" : "\(count)").font(Typo.chat(12, .bold)).monospacedDigit().foregroundStyle(Pal.onAcc)
+                    .contentTransition(.numericText())
+                    .padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20)
+                    .background(Capsule().fill(Pal.acc))
+                    .offset(y: -9)
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .accessibilityLabel(count > 0 ? "Вниз, новых сообщений: \(count)" : "Вниз, к последнему сообщению")
+    }
+}
+
+/// Под неотправленным сообщением: повторить или вернуть текст в поле.
+struct SendFailedRow: View {
+    let onRetry: () -> Void
+    let onDrop: () -> Void
+    var body: some View {
+        HStack(spacing: 14) {
+            Spacer()
+            Text("Не отправлено").font(Typo.chat(12.5)).foregroundStyle(Pal.danger)
+            Button("Повторить", action: onRetry).font(Typo.chat(13, .semibold)).foregroundStyle(Pal.acc)
+            Button("Убрать", action: onDrop).font(Typo.chat(13, .medium)).foregroundStyle(CPal.text2)
+        }
+        .buttonStyle(PressStyle())
+        .frame(minHeight: 32)
+        .transition(.opacity)
+    }
+}
+
+/// Перевод входящих: идёт или не получился.
+struct TranslateStatus: View {
+    let phase: TranslatePhase
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            switch phase {
+            case .working:
+                ProgressView().controlSize(.mini)
+                Text("Перевожу…").font(Typo.chat(13, .medium)).foregroundStyle(CPal.text2)
+            case .failed(let why):
+                Image(systemName: "character.bubble").font(.system(size: 13)).foregroundStyle(Pal.danger)
+                Text("Перевод не получился: " + why).font(Typo.chat(12.5)).foregroundStyle(CPal.text).lineLimit(2)
+                Button("Повторить", action: retry).font(Typo.chat(13, .semibold)).foregroundStyle(Pal.acc).buttonStyle(PressStyle())
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .frame(minHeight: 32)
+        .glassRect(16, .light)
+    }
+}
+
+extension View {
+    /// Стоит ли лента у нижнего края.
+    @ViewBuilder func trackBottom(_ at: Binding<Bool>) -> some View {
+        if #available(iOS 18.0, *) {
+            onScrollGeometryChange(for: Bool.self) { g in
+                g.contentOffset.y + g.containerSize.height - g.contentInsets.bottom >= g.contentSize.height - 140
+            } action: { _, v in
+                if at.wrappedValue != v { at.wrappedValue = v }
+            }
+        } else {
+            // iOS 17: место прокрутки не узнать, лента ведёт себя как раньше — всегда у последнего сообщения
+            self
+        }
+    }
+}

@@ -18,6 +18,19 @@ enum API {
         return URLSession(configuration: c)
     }()
 
+    /// Поток событий живёт в своей сессии: долгое соединение не занимает место обычных запросов и не страдает от их тайм-аутов.
+    static let live: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.httpCookieStorage = HTTPCookieStorage.shared
+        c.httpCookieAcceptPolicy = .always
+        c.httpShouldSetCookies = true
+        c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        c.timeoutIntervalForRequest = 600
+        c.timeoutIntervalForResource = 24 * 3600
+        c.waitsForConnectivity = false
+        return URLSession(configuration: c)
+    }()
+
     static func url(_ path: String, query: [URLQueryItem] = []) -> URL {
         var p = path.hasPrefix("/") ? path : "/" + path
         if !p.hasSuffix("/") { p += "/" }
@@ -71,8 +84,9 @@ enum API {
 
     @discardableResult
     static func send(_ method: String, _ path: String, json: [String: Any]? = nil, query: [URLQueryItem] = [],
-                     headers: [String: String] = [:]) async throws -> (Data, HTTPURLResponse) {
+                     headers: [String: String] = [:], timeout: TimeInterval? = nil) async throws -> (Data, HTTPURLResponse) {
         var req = URLRequest(url: url(path, query: query))
+        if let timeout { req.timeoutInterval = timeout }
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("ru", forHTTPHeaderField: "Accept-Language")
@@ -83,7 +97,7 @@ enum API {
         }
         let (data, resp) = try await session.data(for: req)
         guard let http = resp as? HTTPURLResponse else { throw APIError(status: 0, message: "Нет ответа от сервера") }
-        if http.statusCode >= 400 { throw APIError(status: http.statusCode, message: errorText(data, status: http.statusCode)) }
+        if http.statusCode >= 400 { throw APIError(status: http.statusCode, message: errorText(data, status: http.statusCode), body: data) }
         return (data, http)
     }
 
@@ -97,8 +111,8 @@ enum API {
         return try decode(type, data)
     }
 
-    static func post<T: Decodable>(_ type: T.Type, _ path: String, json: [String: Any]) async throws -> T {
-        let (data, _) = try await send("POST", path, json: json)
+    static func post<T: Decodable>(_ type: T.Type, _ path: String, json: [String: Any], timeout: TimeInterval? = nil) async throws -> T {
+        let (data, _) = try await send("POST", path, json: json, timeout: timeout)
         return try decode(type, data)
     }
 
@@ -106,6 +120,11 @@ enum API {
         do { return try JSONDecoder().decode(type, from: data) } catch {
             throw APIError(status: 0, message: "Сервер ответил непонятно, обнови приложение")
         }
+    }
+
+    /// Разбор большого ответа (весь кабинет) не на главном потоке: лента не дёргается, пока читается JSON.
+    static func decodeOff<T: Decodable & Sendable>(_ type: T.Type, _ data: Data) async throws -> T {
+        try await Task.detached(priority: .userInitiated) { try decode(type, data) }.value
     }
 
     static func upload(data: Data, name: String, mime: String) async throws -> Attachment {
@@ -143,6 +162,8 @@ enum API {
 struct APIError: LocalizedError {
     let status: Int
     let message: String
+    /// ответ сервера целиком: при частичной отправке в нём остаток текста
+    var body: Data? = nil
     var errorDescription: String? { message }
 }
 

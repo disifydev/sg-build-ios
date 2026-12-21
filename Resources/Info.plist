@@ -43,6 +43,8 @@
 	<string>Чтобы записывать голосовые сообщения и кружки клиентам.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Чтобы записывать видеосообщения-кружки клиентам.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Sguardo показывает ваши последние фото и видео, чтобы их можно было быстро отправить клиенту.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Чтобы сохранять фото и видео из переписки в галерею.</string>
 	<key>UIAppFonts</key>

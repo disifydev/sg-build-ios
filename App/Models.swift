@@ -131,6 +131,10 @@ struct Contact: Codable, Identifiable, Hashable {
     let firstContactAt: String?
 
     var first: Date { parseISO(firstContactAt) ?? .distantPast }
+    func with(folderId f: String) -> Contact {
+        Contact(id: id, name: name, handle: handle, hue: hue, source: source, networks: networks, folderId: f, assignee: assignee, note: note,
+                phone: phone, email: email, tags: tags, lang: lang, avatar: avatar, firstContactAt: firstContactAt)
+    }
     var displayHue: Double { hue ?? Double(stableHash(name)) }
     /// классы репетитора: метки «класс:9»
     var classes: [String] { (tags ?? []).filter { $0.hasPrefix("класс:") }.map { String($0.dropFirst(6)) } }
@@ -199,7 +203,7 @@ struct WorkspaceInfo: Codable, Hashable {
     let translate: Bool?
 }
 
-struct AppState: Codable {
+struct AppState: Codable, Equatable {
     var workspace: WorkspaceInfo?
     var channels: [Channel]
     var folders: [Folder]
@@ -277,10 +281,38 @@ struct TeamMember: Codable, Identifiable, Hashable {
     }
 }
 
+/// Ответ на «дай эти диалоги»: либо только они, либо (так сейчас отвечает сервер) весь кабинет в `state`.
 struct PartialState: Codable {
     let conversations: [Conversation]?
     let gone: [String]?
+    let state: AppState?
 }
+
+/// Своё сообщение, которое ещё уходит: видно в ленте сразу, живёт в Store (закрыли чат — отправка продолжается).
+struct Outgoing: Identifiable, Equatable {
+    let id = UUID().uuidString
+    var text: String
+    let at = Date()
+    let replyTo: Message?
+    var translate: Bool
+    var failed = false
+    /// сообщения чата в момент отправки: новое своё с тем же текстом — это оно и есть, двойника не показываем
+    var known: Set<String>? = nil
+
+    /// Вид в ленте — обычный пузырь, поэтому замена на настоящее сообщение не видна глазу.
+    var message: Message {
+        Message(id: "out-" + id, dir: "out", text: text, at: isoString(at), author: nil, attachments: nil, translation: nil,
+                replyTo: replyTo.map { ReplyRef(id: $0.id, text: $0.preview, dir: $0.dir) })
+    }
+
+    func delivered(in msgs: [Message]) -> Bool {
+        guard let known else { return false }
+        return msgs.reversed().prefix(20).contains { $0.isOut && !known.contains($0.id) && ($0.body == text || $0.translation?.text == text) }
+    }
+}
+
+/// Перевод открытого чата: идёт или не получился (с кнопкой «Повторить»).
+enum TranslatePhase: Equatable { case working, failed(String) }
 
 struct ScheduledMessage: Codable, Identifiable, Hashable {
     let id: String
@@ -528,7 +560,11 @@ func parseISO(_ s: String?) -> Date? {
 func isoString(_ d: Date) -> String { isoFrac.string(from: d) }
 
 /// Метка для показа: «класс:9» → «9 класс», «группа:ЕГЭ» → «ЕГЭ».
+/// Ручная пометка у оплативших: «анкета отправлена». Служебная метка клиента, в списке меток не показывается.
+let surveyTag = "анкета:отправлена"
+
 func tagTitle(_ t: String) -> String {
+    if t == surveyTag { return "Анкета отправлена" }
     if t.hasPrefix("класс:") { return String(t.dropFirst(6)) + " класс" }
     if t.hasPrefix("группа:") { return String(t.dropFirst(7)) }
     return t
@@ -536,6 +572,7 @@ func tagTitle(_ t: String) -> String {
 
 /// Значок служебной метки: класс или группа.
 func tagIcon(_ t: String) -> String? {
+    if t == surveyTag { return "doc.text.fill" }
     if t.hasPrefix("класс:") { return "graduationcap.fill" }
     if t.hasPrefix("группа:") { return "person.3.fill" }
     return nil

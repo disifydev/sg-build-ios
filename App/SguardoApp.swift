@@ -85,12 +85,43 @@ struct RootView: View {
 }
 
 /// Пять вкладок системным `TabView`: на iOS 26 таб-бар сам становится плавающим Liquid Glass (линза, пружина).
+/// Вид как в приложении Claude: четыре раздела значками в одной капсуле, «Ещё» — отдельным кругом справа.
 struct MainView: View {
     @Environment(Store.self) private var store
 
     var body: some View {
+        if #available(iOS 26.0, *) { floating } else { classic }
+    }
+
+    @available(iOS 26.0, *)
+    private var floating: some View {
         @Bindable var store = store
-        TabView(selection: $store.tab) {
+        return TabView(selection: $store.tab) {
+            SwiftUI.Tab(value: Tab.summary) {
+                NavigationStack(path: $store.summaryPath) { SummaryView().destinations() }
+            } label: { Image(systemName: "square.grid.2x2").accessibilityLabel("Сводка") }
+            SwiftUI.Tab(value: Tab.chats) {
+                NavigationStack(path: $store.chatsPath) { ChatsView().destinations() }
+            } label: { Image(systemName: "bubble.left").accessibilityLabel("Чаты") }
+            .badge(store.totalUnread)
+            SwiftUI.Tab(value: Tab.schedule) {
+                NavigationStack(path: $store.schedulePath) { ScheduleView(root: true).destinations() }
+            } label: { Image(systemName: "calendar").accessibilityLabel("Расписание") }
+            SwiftUI.Tab(value: Tab.payments) {
+                NavigationStack(path: $store.paymentsPath) { PaymentsView().destinations() }
+            } label: { Image(systemName: "creditcard").accessibilityLabel("Оплаты") }
+            // роль .search даёт системный отдельный круг справа от капсулы; поиска внутри нет
+            SwiftUI.Tab(value: Tab.profile, role: .search) {
+                NavigationStack(path: $store.profilePath) { ProfileView().destinations() }
+            } label: { Image(systemName: "ellipsis").accessibilityLabel("Ещё") }
+        }
+        .tint(Pal.acc)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+    }
+
+    private var classic: some View {
+        @Bindable var store = store
+        return TabView(selection: $store.tab) {
             NavigationStack(path: $store.summaryPath) { SummaryView().destinations() }
                 .tabItem { Label("Сводка", systemImage: "square.grid.2x2.fill") }
                 .tag(Tab.summary)

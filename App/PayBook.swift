@@ -56,7 +56,7 @@ struct PayMethod: Codable, Identifiable, Hashable {
         }
     }
 
-    /// Подпись в списке: «СБП · +7 916 204-18-55 · Сбер».
+    /// Подпись в списке: «СБП · +7 900 000-00-00 · Сбер».
     var line: String {
         let parts: [String] = [kindTitle == "Ссылка" ? "Ссылка" : kindTitle, masked, kind == .link ? "" : v("bank")]
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
@@ -108,7 +108,7 @@ struct PayMethod: Codable, Identifiable, Hashable {
         func g(_ k: String) -> String { (data[k] ?? "").trimmingCharacters(in: .whitespaces) }
         switch kind {
         case .sbp:
-            if digits(g("phone")).count != 11 { return ("phone", "Телефон — 11 цифр, например +7 916 204-18-55") }
+            if digits(g("phone")).count != 11 { return ("phone", "Телефон — 11 цифр, например +7 900 000-00-00") }
             if g("bank").isEmpty { return ("bank", "Укажите банк") }
         case .card:
             if !luhn(g("card")) { return ("card", "Номер карты с ошибкой — проверьте цифры") }
@@ -303,7 +303,7 @@ final class PayBook {
     func seedDemo() {
         demo = true
         methods = [
-            PayMethod(id: "pm1", kind: .sbp, name: "Сбер, Анастасия", data: ["phone": "+7 916 204-18-55", "bank": "Сбер", "who": "Анастасия В."], isDefault: true),
+            PayMethod(id: "pm1", kind: .sbp, name: "Сбер, Анастасия", data: ["phone": "+7 900 000-00-00", "bank": "Сбер", "who": "Анастасия В."], isDefault: true),
             PayMethod(id: "pm2", kind: .link, name: "Т-Касса", data: ["url": "https://pay.tbank.ru/sguardo-demo"], isDefault: false),
         ]
         extras = [
@@ -360,6 +360,38 @@ final class PayBook {
 
 extension Store {
     var currency: String? { state.workspace?.currency }
+
+    /// «Анкета отправлена» — только в кабинете, где её попросили (07.12.2026).
+    var surveyOn: Bool {
+        user?.workspaceId == "ws_8fAvc_TAcPfB" || user?.email.lowercased() == "ksenia@accent-don.ru"
+    }
+
+    func surveySent(_ contactId: String?) -> Bool { contact(contactId)?.tags?.contains(surveyTag) == true }
+
+    /// Поставить или снять «Анкета отправлена» (с «Отменить»).
+    func toggleSurvey(_ contactId: String) async {
+        guard let c = contact(contactId) else { return }
+        var tags = c.tags ?? []
+        let had = tags.contains(surveyTag)
+        if had { tags.removeAll { $0 == surveyTag } } else { tags.append(surveyTag) }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        await perform([["type": "updateContact", "contactId": contactId, "tags": tags]], contactId: contactId,
+                      ok: had ? "Пометка «Анкета отправлена» снята" : "Анкета отправлена — отмечено")
+    }
+
+    /// Записать оплату клиента: закрывает его «Ждём оплату», если оно есть.
+    @discardableResult
+    func recordPayment(_ contactId: String, amount: Int) async -> Bool {
+        guard amount > 0 else { return false }
+        var body: [String: Any] = ["type": "pay", "contactId": contactId, "productId": NSNull(), "amount": amount]
+        if let promised = deals(of: contactId).last(where: { $0.status == "promised" }) { body["dealId"] = promised.id }
+        let ok = await perform([body], contactId: contactId, ok: "Оплата \(Fmt.money(Double(amount), currency: currency)) — в «Оплатил»")
+        if ok {
+            dealDraft[contactId] = nil
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
+        return ok
+    }
 
     func product(_ id: String?) -> Product? { id.flatMap { i in state.products.first { $0.id == i } } }
 

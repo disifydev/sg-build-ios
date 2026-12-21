@@ -12,10 +12,26 @@ struct Intent {
     let action: String
     let remind: Bool
     let promise: Bool
+    /// клиент пишет, что уже оплатил: кнопка открывает «Оплатил» с суммой
+    var paid = false
+
+    @MainActor private static var cache: [String: Intent?] = [:]
+
+    /// Разбор с памятью: экран перерисовывается на каждую букву, а регулярки дорогие.
+    @MainActor static func cached(_ text: String) -> Intent? {
+        if let hit = cache[text] { return hit }
+        if cache.count > 300 { cache.removeAll() }
+        let v = of(text)
+        cache[text] = .some(v)
+        return v
+    }
 
     static func of(_ text: String) -> Intent? {
         let t = text.lowercased()
         func has(_ pattern: String) -> Bool { t.range(of: pattern, options: .regularExpression) != nil }
+        if has("оплатил|перев[её]л|перевела|отправил[аи]? (деньги|оплату)|скинул[аи]? (деньги|оплату)|ödedim|ödeme yaptım|gönderdim|i.?ve paid|i paid|sent the money") {
+            return Intent(folderKey: "paid", title: "Пишет, что оплатил(а)", action: "Записать оплату", remind: false, promise: false, paid: true)
+        }
         if has("оплач|переведу|скину деньги|ödeme yap|ödeyece|i.ll pay|will pay") {
             return Intent(folderKey: "later", title: "Обещает оплатить", action: "В «Оплатит позже» + напомнить завтра в 10:00", remind: true, promise: true)
         }
@@ -70,7 +86,14 @@ struct ChatView: View {
     let convId: String
     @State private var trHint = false
     @State private var draft = ""
-    @State private var sending: [String] = []
+    /// лента стоит у последнего сообщения — только тогда новые сообщения её двигают
+    @State private var atBottom = true
+    /// пришло, пока читали историю (число на кнопке «вниз»)
+    @State private var unseen = 0
+    /// первое непрочитанное: перед ним черта «Новые сообщения»
+    @State private var newFrom: String?
+    @State private var toDown = 0
+    @Environment(\.scenePhase) private var scenePhase
     @State private var sheet: ChatSheet?
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showPhotos = false
@@ -79,6 +102,18 @@ struct ChatView: View {
     @State private var replyTo: Message?
     @State private var viewer: ViewerState?
     @State private var confirmDelete: Message?
+    /// меню долгого нажатия (как в Telegram iOS 26)
+    @State private var menuMsg: Message?
+    /// режим выбора нескольких сообщений
+    @State private var selectMode = false
+    @State private var selectedIds: Set<String> = []
+    /// правка своего сообщения (текст или подпись)
+    @State private var editing: Message?
+    /// пересылка
+    @State private var forwardMsgs: [Message] = []
+    /// тост под закрепом
+    @State private var chatToast: String?
+    @State private var pdfDoc: Attachment?
     @State private var recorder = VoiceRecorder()
     @State private var videoMode = false
     @StateObject private var cam = CameraModel()
@@ -87,10 +122,19 @@ struct ChatView: View {
     @State private var noteFinish: NoteFinish?
     @State private var pressing = false
     @State private var pressSendMode = false
+    /// микрофон нажали коротко: запись продолжается без удержания
+    @State private var tapLock = false
     @State private var holdTask: Task<Void, Never>?
-    /// когда нажали микрофон: короче 0,25 с — это тап (переключить голосовое/кружок), а не запись
+    /// когда нажали микрофон: короче `tapLimit` — это тап (переключить голосовое/кружок), а не запись
     @State private var pressAt: Date?
+    /// запись уже идёт с касания, но показываем её, только когда палец держат дольше тапа: короткий тап
+    /// включает запись без рук, без вспышки интерфейса удержания
+    @State private var holdShown = false
+    private let tapLimit: TimeInterval = 0.35
     @State private var noMic = false
+    /// «вспышка» фронтальной камеры кружка: белый экран и полная яркость
+    @State private var noteFlash = false
+    @State private var savedBrightness: CGFloat?
     @State private var dragX: CGFloat = 0
     @State private var dragY: CGFloat = 0
     @State private var highlight: String?
@@ -106,7 +150,7 @@ struct ChatView: View {
     enum NoteFinish { case send, preview, discard }
 
     enum ChatSheet: String, Identifiable {
-        case folder, remind, templates, attach, translate, schedule, scheduled, invoice
+        case folder, remind, templates, attach, translate, schedule, scheduled, invoice, paid
         var id: String { rawValue }
     }
 
@@ -116,6 +160,13 @@ struct ChatView: View {
         ZStack {
             if let conv, let contact {
                 messagesView(conv)
+                // эталон: прогрессивные скримы сверху (под статус-баром) и под полем ввода
+                VStack(spacing: 0) {
+                    ChatScrim(top: true, height: 106).ignoresSafeArea(edges: .top)
+                    Spacer()
+                    ChatScrim(top: false, height: max(82, bottomH + 12)).ignoresSafeArea(edges: .bottom)
+                }
+                .ignoresSafeArea()
                 noteOverlay
                 VStack(spacing: 0) {
                     header(conv, contact)
@@ -127,6 +178,18 @@ struct ChatView: View {
                 if trHint, let lang = foreignLang(contact) {
                     ChatTranslateHint(langName: LangName.acc(lang)) { withAnimation { trHint = false } }
                 }
+                if let m = menuMsg {
+                    MessageMenuOverlay(out: m.isOut,
+                                       myReactions: Set((m.reactions ?? []).filter(\.mine).map(\.emoji)),
+                                       canReact: conv.network == "telegram" || conv.network == "whatsapp",
+                                       actions: menuActions(m, conv),
+                                       onReact: { e in react(m, e, conv) },
+                                       onClose: { withAnimation(Springs.ios) { menuMsg = nil } }) {
+                        Bubble(message: m, canReact: false, isFirst: true, isLast: true, hideReactions: true, interactive: false)
+                    }
+                    .zIndex(10)
+                    .transition(.opacity)
+                }
             } else {
                 VStack {
                     TopBar(back: { store.pop() }, center: { EmptyView() }, trailing: { EmptyView() })
@@ -136,7 +199,17 @@ struct ChatView: View {
             }
         }
         .chatBackground(store.wall)
+        .sheet(isPresented: Binding(get: { !forwardMsgs.isEmpty }, set: { if !$0 { forwardMsgs = [] } })) {
+            ForwardSheet(messages: forwardMsgs, currentConvId: convId) { t in
+                withAnimation(Springs.ios) { selectMode = false; selectedIds = [] }
+                showChatToast(t)
+            }
+        }
+        .fullScreenCover(item: $pdfDoc) { a in
+            DocumentViewer(attachment: a)
+        }
         .onAppear {
+            if newFrom == nil { newFrom = firstUnread() }
             store.markRead(convId)
             // подсказка о переводе — один раз, при первом входе в иностранный чат
             if store.translateOn, let c = contact, foreignLang(c) != nil, !UserDefaults.standard.bool(forKey: "trHintSeen") {
@@ -162,12 +235,19 @@ struct ChatView: View {
             // иностранный чат: первое использование перевода — спросить согласие на отправку в ИИ-сервисы
             if let c = contact, foreignLang(c) != nil, store.translateOn, store.aiConsent == nil, !store.fixture { _ = await store.ensureAI(askAgain: false) }
             await store.translateIncoming(convId)
-            // открытый чат: подстраховка к потоку событий — раз в 6 с забрать этот диалог, если дельты не было
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 6_000_000_000)
-                if Task.isCancelled { break }
-                if Date().timeIntervalSince(store.lastDeltaAt) > 6 { await store.loadPartial([convId]) }
+        }
+        // новое входящее в открытом чате: перевести и отметить прочитанным сразу, а не при следующем открытии
+        .onChange(of: store.conversation(convId)?.messages.last { !$0.isOut }?.id) { _, id in
+            guard id != nil else { return }
+            if scenePhase == .active { store.markRead(convId) }
+            if store.untranslated(convId) != nil, let c = store.conversation(convId).flatMap({ store.contact($0.contactId) }), foreignLang(c) != nil {
+                Task { await store.translateIncoming(convId) }
             }
+        }
+        .onChange(of: scenePhase) { _, p in
+            guard p == .active else { return }
+            store.markRead(convId)
+            if store.untranslated(convId) != nil { Task { await store.translateIncoming(convId) } }
         }
         .sheet(item: $sheet) { s in
             if let conv, let contact {
@@ -187,11 +267,40 @@ struct ChatView: View {
                     }
                 case .scheduled: ScheduledListSheet(convId: conv.id)
                 case .invoice: InvoiceSheet(convId: conv.id)
+                case .paid: PaidSheet(contactId: contact.id)
                 case .attach:
-                    AttachSheet(onPhoto: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showPhotos = true } },
-                                onFile: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showFiles = true } },
-                                onInvoice: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .invoice } },
-                                onTemplate: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .templates } })
+                    AttachGallerySheet(
+                        onSend: { parts, caption, options in
+                            sheet = nil
+                            guard !parts.isEmpty else { return }
+                            let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let text = caption.isEmpty ? typed : caption
+                            if caption.isEmpty { draft = "" }
+                            if options.asFiles {
+                                // без сжатия: каждый оригинал отдельным файлом, подпись у первого
+                                for (i, p) in parts.enumerated() {
+                                    enqueue(PendingMedia(kind: .file, url: p.url, name: p.name, mime: p.mime, text: i == 0 ? text : "", preview: p.preview))
+                                }
+                            } else if !options.grouped || parts.count == 1 {
+                                for (i, p) in parts.enumerated() {
+                                    enqueue(PendingMedia(kind: p.video ? .video : .image, url: p.url, name: p.name, mime: p.mime, text: i == 0 ? text : "",
+                                                         preview: p.preview, edit: p.edit))
+                                }
+                            } else {
+                                let first = parts[0]
+                                enqueue(PendingMedia(kind: first.video ? .video : .image, url: first.url, name: first.name, mime: first.mime, text: text,
+                                                     preview: first.preview, album: parts))
+                            }
+                        },
+                        onSystemPicker: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showPhotos = true } },
+                        onFiles: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showFiles = true } },
+                        onScanned: { url in
+                            sheet = nil
+                            enqueue(PendingMedia(kind: .file, url: url, name: url.lastPathComponent, mime: "application/pdf"))
+                        },
+                        onInvoice: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .invoice } },
+                        onTemplate: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .templates } },
+                        onPaid: { sheet = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { sheet = .paid } })
                         .id(conv.id)
                 }
             }
@@ -204,7 +313,9 @@ struct ChatView: View {
             Button("Отмена", role: .cancel) { pinAsk = nil }
         }
         .fullScreenCover(item: $viewer) { v in
-            MediaViewer(items: v.items, start: v.start) { viewer = nil }
+            MediaViewer(items: v.items, start: v.start, onClose: { viewer = nil }, onEdited: { img in
+                Task { await sendEditedPhoto(img) }
+            })
                 .environment(store)
         }
         .onChange(of: cam.ready) { _, ready in
@@ -213,6 +324,15 @@ struct ChatView: View {
         }
         .onChange(of: cam.outputURL) { _, url in
             if let url { noteRecorded(url) }
+        }
+        .onChange(of: cam.isFront) { _, front in
+            // перевернули камеру со вспышкой: экран гаснет и загорается фонарик сзади (и наоборот)
+            if noteFlash { withAnimation(.easeOut(duration: 0.2)) { applyFlash(front: front) } }
+        }
+        .onChange(of: cam.emptyStops) { _, _ in
+            // отпустили раньше, чем камера дала первый кадр — файла нет, просто закрываем
+            noteFinish = nil
+            if notePhase != .idle && notePhase != .preview { closeNote() }
         }
         .onChange(of: cam.problem) { _, p in
             if let p, notePhase != .idle {
@@ -268,24 +388,132 @@ struct ChatView: View {
         viewer = ViewerState(items: items, start: start)
     }
 
+    /// Прочитано ли наше сообщение: номер сообщения в сети ≤ «прочитано до» диалога (Telegram присылает это сам).
+    static func isRead(_ m: Message, _ conv: Conversation) -> Bool {
+        guard m.isOut, let r = Int(conv.meta?["readOut"] ?? ""), let ext = m.externalId,
+              let no = Int(ext.split(separator: ":").last ?? "") else { return false }
+        return no <= r
+    }
+
+    /// Одна «группа» пузырей: та же сторона, тот же автор, не дальше 5 минут, без счёта между ними.
+    static func sameGroup(_ a: Message, _ b: Message) -> Bool {
+        a.dir == b.dir && a.authorId == b.authorId && abs(b.date.timeIntervalSince(a.date)) < 300
+            && InvoiceInfo.parse(a.body) == nil && InvoiceInfo.parse(b.body) == nil
+    }
+
+    private func togglePin(_ m: Message, _ conv: Conversation) {
+        if conv.pins.contains(m.id) { store.pinMessage(conv.id, m, false); showChatToast("Сообщение откреплено") }
+        else if conv.network == "telegram" || conv.network == "whatsapp" { pinAsk = m }
+        else { store.pinMessage(conv.id, m, true, both: false); showChatToast("Сообщение закреплено") }
+    }
+
+    /// Реакция; если на последнее сообщение — лента подскролливается, чтобы пилюля не ушла под поле ввода.
+    private func react(_ m: Message, _ e: String?, _ conv: Conversation) {
+        store.react(conv.id, m, e)
+        if m.id == store.messages(conv.id).last?.id {
+            NotificationCenter.default.post(name: .sguardoBubbleGrew, object: m.id)
+        }
+    }
+
+    private func showChatToast(_ t: String) {
+        withAnimation(Springs.ios) { chatToast = t }
+        let mine = t
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { if chatToast == mine { withAnimation(Springs.ios) { chatToast = nil } } }
+    }
+
+    /// Пункты меню долгого нажатия (эталон: Ответить, Скопировать, Изменить, Закрепить, Переслать, Удалить, черта, Выбрать).
+    private func menuActions(_ m: Message, _ conv: Conversation) -> [MessageMenuAction] {
+        var a: [MessageMenuAction] = []
+        a.append(MessageMenuAction(title: "Ответить", icon: "arrowshape.turn.up.left") { startReply(m) })
+        if !m.body.isEmpty {
+            a.append(MessageMenuAction(title: "Скопировать", icon: "doc.on.doc") {
+                UIPasteboard.general.string = m.body
+                showChatToast("Скопировано")
+            })
+        }
+        if m.isOut && !m.body.isEmpty && m.externalId != nil && (conv.network == "telegram" || conv.network == "whatsapp") {
+            a.append(MessageMenuAction(title: "Изменить", icon: "pencil") { startEdit(m) })
+        }
+        let pinned = conv.pins.contains(m.id)
+        a.append(MessageMenuAction(title: pinned ? "Открепить" : "Закрепить", icon: pinned ? "pin.slash" : "pin") { togglePin(m, conv) })
+        a.append(MessageMenuAction(title: "Переслать", icon: "arrowshape.turn.up.right") { forwardMsgs = [m] })
+        if canUnsend(m, conv) {
+            a.append(MessageMenuAction(title: "Удалить", icon: "trash", destructive: true) { confirmDelete = m })
+        }
+        a.append(MessageMenuAction(title: "Выбрать", icon: "checkmark.circle", separatorBefore: true) {
+            withAnimation(Springs.ios) {
+                selectMode = true
+                selectedIds = [m.id]
+            }
+        })
+        return a
+    }
+
+    private func startEdit(_ m: Message) {
+        replyTo = nil
+        editing = m
+        draft = m.body
+        inputFocused = true
+    }
+
     private func canUnsend(_ m: Message, _ conv: Conversation) -> Bool {
         guard m.isOut, m.externalId != nil, conv.network == "telegram" || conv.network == "whatsapp" else { return false }
         if store.user?.isOwner == true || store.fixture { return true }
         return m.authorId != nil && m.authorId == store.user?.id
     }
 
+    /// Всё, от чего зависит вид ленты. Пока оно не поменялось, лента не пересчитывается:
+    /// набор текста, таймер записи и подсказки её больше не трогают.
+    struct FeedKey: Equatable {
+        let msgs: [Message]
+        let texts: [Outgoing]
+        let media: [PendingMedia]
+        let meta: [String: String]?
+        let highlight: String?
+        let editing: String?
+        let menu: String?
+        let selectMode: Bool
+        let selected: Set<String>
+        let bottomH: CGFloat
+        let extra: CGFloat
+        let focused: Bool
+        let newFrom: String?
+        let atBottom: Bool
+        let pinJump: String?
+        let toDown: Int
+        let loadingOlder: Bool
+    }
+
     private func messagesView(_ conv: Conversation) -> some View {
         let msgs = store.messages(conv.id)
         let intent = currentIntent(conv)
         let extra: CGFloat = (intent != nil ? 104 : 0) + (replyTo != nil ? 56 : 0)
+        let key = FeedKey(msgs: msgs, texts: store.pendingTexts(conv.id, msgs), media: pendingMedia, meta: conv.meta, highlight: highlight,
+                          editing: editing?.id, menu: menuMsg?.id, selectMode: selectMode, selected: selectedIds, bottomH: bottomH, extra: extra,
+                          focused: inputFocused, newFrom: newFrom, atBottom: atBottom, pinJump: pinJump, toDown: toDown,
+                          loadingOlder: (conv.older ?? 0) > 0 && store.fullHistory[conv.id] == nil)
+        return Isolated(key: key) { feed(conv, key) }.equatable()
+    }
+
+    /// Первое из непрочитанных входящих (счётчик сервера считает с конца).
+    private func firstUnread() -> String? {
+        guard let c = store.conversation(convId), c.unread > 0 else { return nil }
+        return store.messages(convId).filter { !$0.isOut }.suffix(c.unread).first?.id
+    }
+
+    private func feed(_ conv: Conversation, _ key: FeedKey) -> some View {
+        let msgs = key.msgs
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 6) {
-                    if (conv.older ?? 0) > 0 && store.fullHistory[conv.id] == nil {
+                LazyVStack(spacing: 0) {
+                    if key.loadingOlder {
                         ProgressView().tint(Pal.fg).padding(.vertical, 8)
                     }
                     ForEach(Array(msgs.enumerated()), id: \.element.id) { i, m in
-                        if i == 0 || !Calendar.current.isDate(msgs[i - 1].date, inSameDayAs: m.date) {
+                        let newDay: Bool = i == 0 || !Calendar.current.isDate(msgs[i - 1].date, inSameDayAs: m.date)
+                        let first: Bool = newDay || !Self.sameGroup(msgs[i - 1], m)
+                        let last: Bool = i == msgs.count - 1 || !Calendar.current.isDate(msgs[i + 1].date, inSameDayAs: m.date) || !Self.sameGroup(m, msgs[i + 1])
+                        if newDay {
                             Text(Fmt.dayLong(m.date))
                                 .font(Typo.body(12, .semibold))
                                 .foregroundStyle(Pal.fg)
@@ -293,49 +521,78 @@ struct ChatView: View {
                                 .background(Capsule().fill(Pal.bubIn))
                                 .padding(.vertical, 8)
                         }
+                        if m.id == key.newFrom { NewMessagesMark().id("new-mark").transition(.opacity) }
                         if let inv = InvoiceInfo.parse(m.body), (m.attachments ?? []).isEmpty {
                             InvoiceCard(message: m, info: inv, deal: store.invoiceDeal(for: m, conv: conv))
                                 .id(m.id)
                         } else {
                         Bubble(message: m,
-                               highlighted: highlight == m.id,
+                               highlighted: key.highlight == m.id || key.editing == m.id,
                                canUnsend: canUnsend(m, conv),
                                canReact: conv.network == "telegram" || conv.network == "whatsapp",
                                pinned: conv.pins.contains(m.id),
+                               read: Self.isRead(m, conv),
+                               isFirst: first,
+                               isLast: last,
+                               selectMode: key.selectMode,
+                               selected: key.selected.contains(m.id),
                                onReply: { startReply(m) },
                                onDelete: { confirmDelete = m },
                                onOpenMedia: { idx in openMedia(msgs, messageId: m.id, index: idx) },
                                onQuoteTap: { id in jump(to: id, proxy: proxy) },
-                               onReact: { e in store.react(conv.id, m, e) },
-                               onPin: {
-                                   if conv.pins.contains(m.id) { store.pinMessage(conv.id, m, false) }
-                                   else if conv.network == "telegram" || conv.network == "whatsapp" { pinAsk = m }
-                                   else { store.pinMessage(conv.id, m, true, both: false) }
-                               })
+                               onReact: { e in react(m, e, conv) },
+                               onPin: { togglePin(m, conv) },
+                               onLongPress: {
+                                   inputFocused = false
+                                   withAnimation(Springs.ios) { menuMsg = m }
+                               },
+                               onToggleSelect: {
+                                   if selectedIds.contains(m.id) { selectedIds.remove(m.id) } else { selectedIds.insert(m.id) }
+                               },
+                               onOpenFile: { a in pdfDoc = a })
+                            .padding(.top, first ? 8 : 2.5)
+                            .opacity(key.menu == m.id ? 0 : 1)
                             .id(m.id)
                             .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
                         }
                     }
-                    ForEach(sending, id: \.self) { t in
-                        pendingBubble(t).id("pending-" + t)
+                    ForEach(Array(key.texts.enumerated()), id: \.element.id) { i, o in
+                        // тот же пузырь, что и у настоящего сообщения: когда сервер ответит, меняются только часы на галочку
+                        let prev: Message? = i > 0 ? key.texts[i - 1].message : msgs.last
+                        let first: Bool = prev.map { !$0.isOut || o.at.timeIntervalSince($0.date) > 300 } ?? true
+                        Bubble(message: o.message, isFirst: first, isLast: i == key.texts.count - 1, interactive: false, sendState: o.failed ? .failed : .sending)
+                            .padding(.top, first ? 8 : 2.5)
+                            .id(o.message.id)
+                            .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .identity))
+                        if o.failed {
+                            SendFailedRow(onRetry: { store.retrySend(conv.id, o.id) }, onDrop: {
+                                let text = o.text
+                                store.dropSend(conv.id, o.id)
+                                if draft.isEmpty { draft = text }
+                            })
+                        }
                     }
-                    ForEach(pendingMedia) { p in
+                    ForEach(key.media) { p in
                         PendingMediaBubble(item: p, onRetry: { restart(p) }, onDrop: { dropPending(p) })
                             .id("pending-media-" + p.id)
                     }
-                    Color.clear.frame(height: 1).id("bottom")
+                    // низ ленты = место под полем ввода: прокрутка «вниз» ставит последнее сообщение над полем, а не под ним
+                    Color.clear.frame(height: key.bottomH > 0 ? key.bottomH + 12 : 96 + key.extra).id("bottom")
                 }
                 .padding(.horizontal, 12)
-                .padding(.top, conv.pins.isEmpty ? 104 : 158)
-                .padding(.bottom, bottomH > 0 ? bottomH + 12 : 96 + extra)
-                .animation(.spring(response: 0.35, dampingFraction: 0.85), value: msgs.count)
+                .padding(.top, conv.pins.isEmpty ? 104 : 150)
             }
             .defaultScrollAnchor(.bottom)
+            .trackBottom($atBottom)
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await store.loadState(force: true) }
             .onAppear {
                 // defaultScrollAnchor с LazyVStack не всегда открывает чат внизу (снимки CI открывались сверху)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { proxy.scrollTo("bottom", anchor: .bottom) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    // есть непрочитанные — открываемся на черте «Новые сообщения», иначе внизу
+                    if newFrom != nil { proxy.scrollTo("new-mark", anchor: UnitPoint(x: 0.5, y: 0.22)) }
+                    else { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
                 #if DEBUG
                 if let id = fixtureScrollTarget() {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { proxy.scrollTo(id, anchor: UnitPoint(x: 0.5, y: 0.2)) }
@@ -349,34 +606,53 @@ struct ChatView: View {
                     withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
             }
-            .onChange(of: bottomH) { old, new in
+            .onChange(of: key.bottomH) { old, new in
                 // панель ввода выросла (ответ, подсказка) — низ ленты не должен уйти под неё
-                if new > old { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+                if new > old && atBottom { withAnimation(Springs.ios) { proxy.scrollTo("bottom", anchor: .bottom) } }
             }
-            .onChange(of: msgs.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
-            .onChange(of: pinJump) { _, id in
+            .onChange(of: key.loadingOlder) { _, loading in
+                // сверху догрузилась история — удержать место, где открылись
+                guard !loading else { return }
+                DispatchQueue.main.async {
+                    if newFrom != nil && unseen == 0 { proxy.scrollTo("new-mark", anchor: UnitPoint(x: 0.5, y: 0.22)) }
+                    else if atBottom { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+            }
+            .onChange(of: msgs.last?.id) { old, _ in arrived(msgs, after: old, proxy) }
+            .onChange(of: key.pinJump) { _, id in
                 guard let id else { return }
                 jump(to: id, proxy: proxy)
                 pinJump = nil
             }
-            .onChange(of: sending.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
-            .onChange(of: pendingMedia.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
-            .onChange(of: inputFocused) { _, f in
-                if f { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } } }
+            .onChange(of: key.texts.last?.id) { _, id in if id != nil { sentMine(proxy) } }
+            .onChange(of: key.media.last?.id) { _, id in if id != nil { sentMine(proxy) } }
+            .onChange(of: key.toDown) { _, _ in sentMine(proxy) }
+            .onChange(of: key.focused) { _, f in
+                // открыли клавиатуру, читая историю, — остаёмся на месте
+                if f && atBottom { DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { withAnimation(Springs.ios) { proxy.scrollTo("bottom", anchor: .bottom) } } }
             }
+            .onChange(of: key.atBottom) { _, at in if at { unseen = 0 } }
         }
     }
 
-    private func pendingBubble(_ t: String) -> some View {
-        HStack {
-            Spacer(minLength: 60)
-            HStack(alignment: .bottom, spacing: 6) {
-                Text(t).font(Typo.body(15.5)).foregroundStyle(Pal.onBubOut)
-                Image(systemName: "clock").font(.system(size: 10)).foregroundStyle(Pal.onBubOut.opacity(0.6))
-            }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 20, bottomTrailingRadius: 6, topTrailingRadius: 20, style: .continuous).fill(Pal.bubOut.opacity(0.85)))
+    /// Пришло новое: у нижнего края — плавно вниз, при чтении истории — ничего не двигаем, только считаем.
+    private func arrived(_ msgs: [Message], after old: String?, _ proxy: ScrollViewProxy) {
+        guard let last = msgs.last else { return }
+        if atBottom || old == nil { toBottom(proxy); return }
+        // последнее удалили или своё заменило заглушку — не новость
+        guard !last.isOut, let i = msgs.firstIndex(where: { $0.id == old }) else { return }
+        let fresh = msgs[(i + 1)...].filter { !$0.isOut }
+        guard let first = fresh.first else { return }
+        withAnimation(Springs.ios) {
+            if unseen == 0 { newFrom = first.id }
+            unseen += fresh.count
         }
+    }
+
+    /// Своё сообщение (или кнопка «вниз»): всегда к последнему, черта «Новые» больше не нужна.
+    private func sentMine(_ proxy: ScrollViewProxy) {
+        withAnimation(Springs.ios) { unseen = 0; newFrom = nil }
+        toBottom(proxy)
     }
 
     private func jump(to id: String, proxy: ScrollViewProxy) {
@@ -396,74 +672,117 @@ struct ChatView: View {
         let rem = store.reminder(for: contact.id)
         let net = NetInfo.of(conv.network)
         let promised = store.deals(of: contact.id).last { $0.status == "promised" }
-        return VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                backButton(conv)
-                Spacer(minLength: 0)
-                Button { store.open(.client(contact.id)) } label: {
-                    VStack(spacing: 1) {
-                        Text(store.name(contact)).font(Typo.body(15, .semibold)).foregroundStyle(Pal.fg).lineLimit(1)
-                        HStack(spacing: 4) {
-                            NetLogo(net: conv.network, size: 13)
-                            if let t = store.typing[conv.id], Date().timeIntervalSince(t.at) < 5 {
-                                HeaderTyping(kind: t.kind).transition(.opacity)
-                            } else if let st = store.statusLine(conv.id) {
-                                Text(st).font(Typo.body(11, .medium)).foregroundStyle(Pal.acc).lineLimit(1)
-                                    .transition(.opacity)
-                            } else {
-                                Text(joinHandle(net.name, contact.handle))
-                                    .font(Typo.body(11)).foregroundStyle(Pal.fg.opacity(0.72)).lineLimit(1)
-                            }
-                            if store.translateOn, let lang = foreignLang(contact) {
-                                langBadge(lang)
+        return VStack(spacing: 7) {
+            // эталон: сетка 1fr | auto | 1fr — капсула с именем всегда ровно по центру, что бы ни было слева и справа
+            ZStack {
+                HStack(spacing: 8) {
+                    backButton(conv)
+                    Spacer(minLength: 0)
+                    if selectMode {
+                        Color.clear.frame(width: 44, height: 44)
+                    } else {
+                        Button { store.open(.client(contact.id)) } label: {
+                            Avatar(name: contact.name, hue: contact.displayHue, url: contact.avatar, size: 44)
+                                .overlay(alignment: .bottomTrailing) {
+                                    NetLogo(net: conv.network, size: 15)
+                                        .overlay(Circle().stroke(CPal.chatBg, lineWidth: 1.5))
+                                        .offset(x: 2, y: 2)
+                                }
+                        }
+                        .buttonStyle(PressStyle())
+                        .accessibilityLabel("Карточка клиента")
+                    }
+                }
+                if selectMode {
+                    Text(selectedIds.isEmpty ? "Выберите сообщения" : "Выбрано: \(selectedIds.count)")
+                        .font(Typo.chat(15, .semibold)).foregroundStyle(CPal.text)
+                        .padding(.horizontal, 16).frame(height: 44)
+                        .glassCapsule()
+                } else {
+                    Button { store.open(.client(contact.id)) } label: {
+                        VStack(spacing: 1) {
+                            Text(store.name(contact)).font(Typo.chat(15, .semibold)).tracking(-0.3).foregroundStyle(CPal.text).lineLimit(1)
+                            HStack(spacing: 4) {
+                                if let t = store.typing[conv.id], Date().timeIntervalSince(t.at) < 5 {
+                                    HeaderTyping(kind: t.kind).transition(.opacity)
+                                } else if let st = store.statusLine(conv.id) {
+                                    Text(st).font(Typo.chat(11.5, .medium)).foregroundStyle(st == "в сети" ? Pal.acc : CPal.text2).lineLimit(1)
+                                        .transition(.opacity)
+                                } else {
+                                    Text(joinHandle(net.name, contact.handle))
+                                        .font(Typo.chat(11.5)).foregroundStyle(CPal.text2).lineLimit(1)
+                                }
+                                if store.translateOn, let lang = foreignLang(contact) {
+                                    langBadge(lang)
+                                }
                             }
                         }
+                        .animation(.easeInOut(duration: 0.2), value: store.typing[conv.id])
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: 204).frame(height: 44)
+                        .contentShape(Capsule())
                     }
-                    .animation(.easeInOut(duration: 0.2), value: store.typing[conv.id])
-                    // капсула по размеру имени, по центру, как в Telegram iOS
-                    .padding(.horizontal, 18)
-                    .frame(minWidth: 120, maxWidth: 250).frame(height: 44)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(PressStyle())
-                .glassCapsule(interactive: true)
-                .contextMenu {
-                    Button { sheet = .folder } label: { Label("Папка: " + (f?.name ?? "без папки"), systemImage: "folder") }
-                    Button { sheet = .remind } label: { Label(rem.map { "Напоминание: " + Fmt.remShort($0.date) } ?? "Напомнить", systemImage: "bell") }
-                    if let promised, promised.amount > 0 {
-                        Button(role: .destructive) { undoPromise(contact.id, promised) } label: { Label("Снять «Ждём оплату»", systemImage: "xmark.circle") }
+                    .buttonStyle(PressStyle())
+                    .glassCapsule(interactive: true)
+                    .contextMenu {
+                        Button { sheet = .paid } label: { Label("Оплатил — записать сумму", systemImage: "checkmark.circle") }
+                        if promised == nil {
+                            Button { promiseLater(contact) } label: { Label("Оплатит позже", systemImage: "clock") }
+                        }
+                        if store.surveyOn {
+                            let sent = store.surveySent(contact.id)
+                            Button { Task { await store.toggleSurvey(contact.id) } } label: {
+                                Label(sent ? "Снять «Анкета отправлена»" : "Анкета отправлена", systemImage: sent ? "doc.badge.ellipsis" : "doc.text")
+                            }
+                        }
+                        Divider()
+                        Button { sheet = .folder } label: { Label("Папка: " + (f?.name ?? "без папки"), systemImage: "folder") }
+                        Button { sheet = .remind } label: { Label(rem.map { "Напоминание: " + Fmt.remShort($0.date) } ?? "Напомнить", systemImage: "bell") }
+                        if let promised, promised.amount > 0 {
+                            Button(role: .destructive) { undoPromise(contact.id, promised) } label: { Label("Снять «Ждём оплату»", systemImage: "xmark.circle") }
+                        }
                     }
+                    .padding(.horizontal, 60)
                 }
-                Spacer(minLength: 0)
-                Button { store.open(.client(contact.id)) } label: {
-                    Avatar(name: contact.name, hue: contact.displayHue, url: contact.avatar, size: 44)
-                }
-                .buttonStyle(PressStyle())
-                .accessibilityLabel("Карточка клиента")
             }
-            if let pid = conv.pins.first, let pm = store.messages(conv.id).first(where: { $0.id == pid }) {
+            if let pid = conv.pins.first, let pm = store.messages(conv.id).first(where: { $0.id == pid }), !selectMode {
                 pinnedBar(pm, conv)
+            }
+            if let promised, !selectMode {
+                payBar(promised, contact)
+            } else if store.surveyOn, store.surveySent(contact.id), !selectMode {
+                SurveyBadge()
+            }
+            if let t = chatToast {
+                ChatToast(text: t).padding(.top, 2)
             }
         }
         .padding(.horizontal, 14)
-        .padding(.top, 8)
+        .padding(.top, 6)
         .padding(.bottom, 14)
-        .background(LinearGradient(stops: [.init(color: Pal.page.opacity(0.97), location: 0), .init(color: Pal.page.opacity(0.85), location: 0.55), .init(color: Pal.page.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
+        .animation(Springs.ios, value: chatToast)
+        .animation(Springs.ios, value: selectMode)
     }
 
     /// «Назад» в капсуле: сколько непрочитанных в других чатах (как в Telegram).
     private func backButton(_ conv: Conversation) -> some View {
         let other: Int = max(0, store.totalUnread - (conv.isMuted || conv.isArchived ? 0 : conv.unread))
-        return Button { haptic(); store.pop() } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold))
-                if other > 0 {
-                    Text(other > 99 ? "99+" : "\(other)").font(Typo.body(15, .semibold)).monospacedDigit()
+        return Button {
+            haptic()
+            if selectMode { withAnimation(Springs.ios) { selectMode = false; selectedIds = [] } } else { store.pop() }
+        } label: {
+            HStack(spacing: 2) {
+                if selectMode {
+                    Image(systemName: "xmark").font(.system(size: 17, weight: .semibold))
+                } else {
+                    Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
+                    if other > 0 {
+                        Text(other > 99 ? "99+" : "\(other)").font(Typo.chat(14, .semibold)).monospacedDigit().foregroundStyle(Pal.acc)
+                    }
                 }
             }
-            .foregroundStyle(Pal.fg)
-            .padding(.horizontal, other > 0 ? 12 : 0)
+            .foregroundStyle(CPal.text)
+            .padding(.leading, other > 0 && !selectMode ? 8 : 0).padding(.trailing, other > 0 && !selectMode ? 12 : 0)
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Capsule())
         }
@@ -472,25 +791,57 @@ struct ChatView: View {
         .accessibilityLabel(other > 0 ? "Назад, непрочитанных: \(other)" : "Назад")
     }
 
-    /// Закреплённое сообщение: нажатие — к сообщению, крестик — открепить.
+    /// Закреп как в эталоне: капсула 38, полоска акцента, «Закреп:» и текст, миниатюра у медиа, крестик.
     private func pinnedBar(_ m: Message, _ conv: Conversation) -> some View {
-        HStack(spacing: 10) {
-            Rectangle().fill(Pal.acc).frame(width: 3).clipShape(Capsule())
-            VStack(alignment: .leading, spacing: 1) {
-                Text(conv.pins.count > 1 ? "Закреплено · \(conv.pins.count)" : "Закреплённое сообщение").font(Typo.body(12, .semibold)).foregroundStyle(Pal.acc)
-                Text(m.preview).font(Typo.body(13)).foregroundStyle(Pal.fg).lineLimit(1)
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 2).fill(Pal.acc).frame(width: 2.5, height: 20)
+            if let a = (m.attachments ?? []).first(where: { $0.kind == "image" || ($0.kind == "video" && $0.round != true) }) {
+                MediaTile(raw: a.url, video: false, width: 24, corner: 6, fixedHeight: 24, thumb: a.thumb)
+                    .allowsHitTesting(false)
+            }
+            HStack(spacing: 5) {
+                Text(conv.pins.count > 1 ? "Закреп \(conv.pins.count):" : "Закреп:").font(Typo.chat(11.5, .bold)).foregroundStyle(Pal.acc)
+                Text(m.preview).font(Typo.chat(12.5)).foregroundStyle(CPal.text).lineLimit(1)
             }
             Spacer(minLength: 0)
-            Button { store.pinMessage(conv.id, m, false) } label: {
-                Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Pal.fg2).frame(width: 30, height: 30).contentShape(Rectangle())
+            Button { store.pinMessage(conv.id, m, false); showChatToast("Сообщение откреплено") } label: {
+                Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(CPal.text3).frame(width: 28, height: 28).contentShape(Rectangle())
             }
             .accessibilityLabel("Открепить")
         }
-        .padding(.horizontal, 12).frame(height: 46)
+        .padding(.leading, 11).padding(.trailing, 4)
+        .frame(height: 38)
         .contentShape(Rectangle())
-        .onTapGesture { pinJump = m.id }
-        .glassRect(16, .light)
+        .onTapGesture { haptic(); pinJump = m.id }
+        .glassCapsule()
+        .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
+    }
+
+    /// «Ждём оплату» под шапкой: сумма и кнопка «Оплатил» — открывает лист с суммой (её можно поправить).
+    private func payBar(_ d: Deal, _ contact: Contact) -> some View {
+        let overdue = store.isOverdue(d)
+        return HStack(spacing: 8) {
+            Image(systemName: "clock").font(.system(size: 13, weight: .semibold)).foregroundStyle(overdue ? Pal.danger : Pal.apricot)
+            Text((overdue ? "Просрочено" : "Ждём оплату") + (d.amount > 0 ? " · " + Fmt.money(d.amount, currency: store.currency) : ""))
+                .font(Typo.chat(12.5, .semibold)).foregroundStyle(CPal.text).lineLimit(1)
+            if store.surveyOn, store.surveySent(contact.id) { SurveyBadge(compact: true) }
+            Spacer(minLength: 0)
+            Button { haptic(); sheet = .paid } label: {
+                Text("Оплатил").font(Typo.chat(13, .semibold)).padding(.horizontal, 12).frame(height: 28).primaryFill(14)
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel("Оплатил — записать сумму")
+        }
+        .padding(.leading, 12).padding(.trailing, 5)
+        .frame(height: 38)
+        .glassCapsule()
         .transition(.move(edge: .top).combined(with: .opacity))
+    }
+
+    private func promiseLater(_ contact: Contact) {
+        let amount = store.dealDraft[contact.id] ?? 0
+        let body: [String: Any] = ["type": "promise", "contactId": contact.id, "productId": NSNull(), "amount": amount, "remindAt": isoString(RemPreset.tomorrow.date)]
+        Task { await store.perform([body], contactId: contact.id, ok: "В «Оплатит позже», напомню завтра в 10:00") }
     }
 
     /// Метка в шапке: крестик снимает её с клиента (с «Отменить»).
@@ -531,13 +882,35 @@ struct ChatView: View {
 
     private func currentIntent(_ conv: Conversation) -> Intent? {
         guard let m = conv.last, !m.isOut, !store.hintOff.contains(conv.id + "|" + m.id) else { return nil }
-        return Intent.of(m.body)
+        return Intent.cached(m.body)
     }
 
     private func bottom(_ conv: Conversation, _ contact: Contact) -> some View {
         let intent = currentIntent(conv)
         return VStack(spacing: 10) {
-            if let intent, let m = conv.last, !isRecActive {
+            if !atBottom && !selectMode && !isRecActive {
+                HStack {
+                    Spacer()
+                    ScrollDownButton(count: unseen) { haptic(); toDown += 1 }
+                }
+                .transition(.scale(scale: 0.6, anchor: .bottomTrailing).combined(with: .opacity))
+            }
+            if let t = store.translating[conv.id], !selectMode, !isRecActive {
+                TranslateStatus(phase: t) { Task { await store.translateIncoming(conv.id) } }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if selectMode {
+                let picked = store.messages(conv.id).filter { selectedIds.contains($0.id) }
+                MessageSelectionBar(count: picked.count,
+                             canDelete: !picked.isEmpty && picked.allSatisfy { canUnsend($0, conv) },
+                             onDelete: { Task { await deleteSelected(picked, conv) } },
+                             onForward: { forwardMsgs = picked })
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else {
+            if let e = editing, !isRecActive {
+                editBar(e)
+            }
+            if let intent, let m = conv.last, !isRecActive, editing == nil {
                 intentCard(intent, m, conv, contact)
             }
             if let r = replyTo, !isRecActive {
@@ -551,9 +924,14 @@ struct ChatView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             composer(conv)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
+        .animation(Springs.ios, value: selectMode)
+        .animation(Springs.ios, value: atBottom)
+        .animation(Springs.ios, value: store.translating[conv.id])
+        .animation(Springs.ios, value: editing?.id)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: intent?.title)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: replyTo?.id)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: inputFocused)
@@ -568,12 +946,26 @@ struct ChatView: View {
                 Text("клиент не увидит").font(Typo.body(12)).foregroundStyle(Pal.fg3)
             }
             HStack(spacing: 8) {
-                Button { Task { await apply(intent, contact) } } label: {
+                Button {
+                    if intent.paid {
+                        store.hideHint(conv.id, lastMessageId: m.id)
+                        sheet = .paid
+                    } else {
+                        Task { await apply(intent, contact) }
+                    }
+                } label: {
                     Text(intent.action).font(Typo.body(13.5, .semibold)).multilineTextAlignment(.center)
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .frame(maxWidth: .infinity, minHeight: 40).primaryFill(14)
                 }
                 .buttonStyle(PressStyle())
+                if intent.promise {
+                    Button { store.hideHint(conv.id, lastMessageId: m.id); sheet = .paid } label: {
+                        Text("Уже оплатил").font(Typo.body(13.5, .semibold)).foregroundStyle(Pal.fg).padding(.horizontal, 12).frame(height: 40).contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressStyle())
+                    .glass(.light, in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+                }
                 Button { withAnimation { store.hideHint(conv.id, lastMessageId: m.id) } } label: {
                     Text("Нет").font(Typo.body(14)).foregroundStyle(Pal.fg).padding(.horizontal, 14).frame(height: 40).contentShape(Rectangle())
                 }
@@ -584,6 +976,38 @@ struct ChatView: View {
         .padding(.horizontal, 14).padding(.vertical, 12)
         .glassRect(22)
         .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    /// Правка: плашка над полем ввода, как ответ; отправка сохраняет новый текст.
+    private func editBar(_ m: Message) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "pencil").font(.system(size: 15, weight: .semibold)).foregroundStyle(Pal.acc)
+            Rectangle().fill(Pal.acc).frame(width: 2.5).clipShape(Capsule())
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Изменить сообщение").font(Typo.chat(12, .semibold)).foregroundStyle(Pal.acc)
+                Text(m.preview).font(Typo.chat(13)).foregroundStyle(CPal.text2).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Button {
+                withAnimation(Springs.ios) { editing = nil }
+                draft = ""
+            } label: {
+                Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(CPal.text).frame(width: 32, height: 32).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Не изменять")
+        }
+        .padding(.horizontal, 12).frame(height: 48)
+        .glass(.light, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private func deleteSelected(_ picked: [Message], _ conv: Conversation) async {
+        var n = 0
+        for m in picked where canUnsend(m, conv) {
+            if await store.unsend(m.id, convId: conv.id) { n += 1 }
+        }
+        withAnimation(Springs.ios) { selectMode = false; selectedIds = [] }
+        if n > 0 { showChatToast(n == 1 ? "Сообщение удалено" : "Удалено: \(n)") }
     }
 
     private func replyBar(_ r: Message) -> some View {
@@ -711,59 +1135,87 @@ struct ChatView: View {
 
     // MARK: поле ввода и запись
 
+    /// Одно цельное поле, как в приложении Claude: «+», текст, шаблоны (при тексте — «отправить позже») и круглая кнопка внутри.
     private func composer(_ conv: Conversation) -> some View {
         let hasText = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let canNote = conv.network == "telegram"
         return ZStack(alignment: .bottomTrailing) {
-            HStack(alignment: .bottom, spacing: 8) {
-                switch recPhase {
-                case .idle:
-                    CircleButton(system: "paperclip", iconSize: 19) { sheet = .attach }
-                        .accessibilityLabel("Прикрепить")
-                    textField
-                case .recording:
-                    recordingBar
-                case .locked:
-                    lockedBar
-                case .preview:
-                    previewBar
+            HStack(alignment: .bottom, spacing: 2) {
+                Group {
+                    switch recPhase {
+                    case .idle: textField(conv, hasText: hasText, canNote: canNote)
+                    case .recording: recordingBar
+                    case .locked: lockedBar
+                    case .preview: previewBar
+                    }
                 }
-                mainButton(conv, hasText: hasText, canNote: canNote)
+                .transition(.opacity)
+                // место под круглую кнопку: сама она поверх стекла, чтобы при записи раздуваться за край поля
+                Color.clear.frame(width: 44, height: 44)
             }
+            .padding(6)
+            .frame(minHeight: 56)
+            .glass(.light, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            mainButton(conv, hasText: hasText, canNote: canNote).padding(6)
             if recPhase == .recording {
-                lockHint.offset(x: 0, y: -62)
+                lockHint.offset(x: -6, y: -74)
             }
         }
     }
 
-    private var textField: some View {
-        HStack(spacing: 6) {
-            TextField("", text: $draft, prompt: Text("Сообщение").foregroundColor(Pal.fg3), axis: .vertical)
-                .lineLimit(1...5)
-                .font(Typo.body(16))
-                .foregroundStyle(Pal.fg)
-                .focused($inputFocused)
-                .accessibilityIdentifier("composer")
-            Button {
-                if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    if !(store.scheduled[convId] ?? []).isEmpty { inputFocused = false; sheet = .scheduled }
-                    else { store.show("Напиши сообщение, потом выбери, когда отправить"); inputFocused = true }
-                } else {
-                    inputFocused = false; sheet = .schedule
-                }
-            } label: {
-                let has: Bool = !(store.scheduled[convId] ?? []).isEmpty
-                Image(systemName: "clock").font(.system(size: 17)).foregroundStyle(has ? Pal.acc : Pal.fg.opacity(0.75)).frame(width: 32, height: 32).contentShape(Rectangle())
+    /// Меню «+» раскрывается прямо над полем, клавиатура остаётся на месте.
+    private func plusMenu(canNote: Bool) -> some View {
+        Menu {
+            Button { inputFocused = false; sheet = .attach } label: { Label("Камера, фото и видео", systemImage: "photo.on.rectangle") }
+            Button { inputFocused = false; showFiles = true } label: { Label("Файл", systemImage: "doc") }
+            if canNote {
+                Button { recordNoteHandsFree() } label: { Label("Кружок", systemImage: "video.circle") }
             }
-            .accessibilityLabel("Отправить позже")
-            Button { sheet = .templates } label: {
-                Image(systemName: "tag").font(.system(size: 17)).foregroundStyle(Pal.fg.opacity(0.75)).frame(width: 32, height: 32).contentShape(Rectangle())
-            }
-            .accessibilityLabel("Шаблоны")
+            Divider()
+            Button { inputFocused = false; sheet = .invoice } label: { Label("Счёт", systemImage: "rublesign.circle") }
+            Button { inputFocused = false; sheet = .paid } label: { Label("Записать оплату", systemImage: "checkmark.circle") }
+            Divider()
+            Button { sheet = .templates } label: { Label("Шаблоны", systemImage: "tag") }
+            Button { openLater() } label: { Label("Отправить позже", systemImage: "clock") }
+        } label: {
+            Image(systemName: "plus").font(.system(size: 21, weight: .regular)).foregroundStyle(Pal.fg)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }
-        .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 6)
-        .frame(minHeight: 44)
-        .glass(.light, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .menuOrder(.fixed)
+        .accessibilityLabel("Прикрепить")
+    }
+
+    private func openLater() {
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !(store.scheduled[convId] ?? []).isEmpty { inputFocused = false; sheet = .scheduled }
+            else { store.show("Напишите сообщение, потом выберите, когда отправить"); inputFocused = true }
+        } else {
+            inputFocused = false; sheet = .schedule
+        }
+    }
+
+    private func textField(_ conv: Conversation, hasText: Bool, canNote: Bool) -> some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            plusMenu(canNote: canNote)
+            TextField("", text: $draft, prompt: Text("Сообщение").foregroundColor(Pal.fg2), axis: .vertical)
+                .lineLimit(1...6)
+                .font(Typo.body(17))
+                .foregroundStyle(Pal.fg)
+                .tint(Pal.acc)
+                .focused($inputFocused)
+                .padding(.vertical, 11)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .accessibilityIdentifier("composer")
+            if editing == nil {
+                Button { if hasText { openLater() } else { sheet = .templates } } label: {
+                    Image(systemName: hasText ? "clock" : "tag").font(.system(size: 18)).foregroundStyle(Pal.fg.opacity(0.75))
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 40, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityLabel(hasText ? "Отправить позже" : "Шаблоны")
+            }
+        }
     }
 
     private var recordingBar: some View {
@@ -783,7 +1235,6 @@ struct ChatView: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 44)
-        .glass(.light, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     /// Мигающая точка и время с сотыми (0:03,27): обновляются с частотой экрана, остальной экран не трогают.
@@ -831,7 +1282,6 @@ struct ChatView: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 44)
-            .glass(.light, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         } else {
             voiceLockedBar
         }
@@ -859,7 +1309,6 @@ struct ChatView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 44)
-        .glass(.light, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     @ViewBuilder private var previewBar: some View {
@@ -876,7 +1325,6 @@ struct ChatView: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 44)
-            .glass(.light, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         } else {
             voicePreviewBar
         }
@@ -899,7 +1347,6 @@ struct ChatView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 44)
-        .glass(.light, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     /// Правая кнопка: текст — отправить; запись без рук / прослушивание — отправить голосовое;
@@ -908,19 +1355,18 @@ struct ChatView: View {
         let phase: VoiceRecorder.Phase = recPhase
         let recording: Bool = phase == .recording
         let sendMode: Bool = hasText || phase == .locked || phase == .preview
-        let icon: String = sendMode ? "arrow.up" : (videoMode && canNote ? "video" : "mic")
+        let icon: String = sendMode ? (editing != nil && hasText ? "checkmark" : "arrow.up") : "mic.fill"
         let filled: Bool = sendMode || recording
         let recIcon: String = notePhase == .recording ? "video.fill" : "mic.fill"
         return ZStack {
             Image(systemName: recording ? recIcon : icon)
                 .font(.system(size: 19, weight: sendMode ? .bold : .regular))
-                .foregroundStyle(filled ? Pal.onAcc : Pal.fg)
+                .foregroundStyle(filled ? Pal.onAcc : Pal.page)
+                .contentTransition(.symbolEffect(.replace))
         }
         .frame(width: 44, height: 44)
-        .background(Circle().fill(recording ? Pal.danger : (filled ? Pal.acc : .clear)))
-        .contentTransition(.symbolEffect(.replace))
+        .background(Circle().fill(recording ? Pal.danger : (filled ? Pal.acc : Pal.fg)))
         .contentShape(Circle())
-        .glass(.light, in: Circle(), interactive: true)
         // стекло двигается вместе с кнопкой: без «второго кружка» за красным микрофоном
         // как в Telegram: кнопка раздувается и дышит в такт голосу
         .background {
@@ -935,18 +1381,20 @@ struct ChatView: View {
         }
         .scaleEffect(recording ? 1.7 : 1)
         .offset(x: recording ? min(0, dragX) : 0, y: recording ? min(0, dragY) : 0)
-        .gesture(holdGesture(conv, canNote: canNote, sendMode: sendMode, hasText: hasText))
+        // высокий приоритет: запись начинается в момент касания, интерактивное стекло не задерживает жест
+        .highPriorityGesture(holdGesture(conv, canNote: canNote, sendMode: sendMode, hasText: hasText))
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: sendMode)
         .animation(.spring(response: 0.25, dampingFraction: 0.75), value: phase)
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: videoMode)
-        .accessibilityLabel(sendMode ? "Отправить" : (videoMode && canNote ? "Кружок: удерживай, чтобы записать" : "Голосовое: удерживай, чтобы записать"))
+        .accessibilityLabel(sendMode ? "Отправить" : "Записать голосовое: нажмите или удерживайте")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { tapSend(conv, sendMode: sendMode, hasText: hasText) }
     }
 
     private func tapSend(_ conv: Conversation, sendMode: Bool, hasText: Bool) {
         guard sendMode else {
-            store.show("Удерживай кнопку, чтобы записать")
+            // VoiceOver: запись без удержания
+            Task { @MainActor in if await recorder.start() { recorder.lock() } else { noMic = true } }
             return
         }
         if hasText && recPhase == .idle {
@@ -970,7 +1418,7 @@ struct ChatView: View {
                     pressing = true
                     pressSendMode = sendMode
                     if !sendMode {
-                        beginHold(canNote: canNote)
+                        beginHold(canNote: canNote, at: v.time)
                     } else if hasText && recPhase == .idle {
                         sendHoldTask?.cancel()
                         sendHoldTask = Task { @MainActor in
@@ -987,10 +1435,10 @@ struct ChatView: View {
                 guard recPhase == .recording else { return }
                 dragX = min(0, v.translation.width)
                 dragY = min(0, v.translation.height)
-                if v.translation.width < -110 {
+                if v.translation.width < -104 {
                     if notePhase == .recording { cancelNote() } else { recorder.cancel(); haptic(.rigid) }
                     resetDrag()
-                } else if v.translation.height < -80 {
+                } else if v.translation.height < -52 {
                     if notePhase == .recording {
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { notePhase = .locked }
                         haptic(.medium)
@@ -1010,7 +1458,7 @@ struct ChatView: View {
                     if abs(v.translation.width) < 40 && abs(v.translation.height) < 40 { tapSend(conv, sendMode: true, hasText: hasText) }
                     return
                 }
-                endHold(canNote: canNote)
+                endHold(canNote: canNote, at: v.time)
             }
     }
 
@@ -1019,41 +1467,42 @@ struct ChatView: View {
     }
 
     /// Запись начинается сразу при касании (как в Telegram); если отпустили быстро — это был тап, запись выбрасывается.
-    private func beginHold(canNote: Bool) {
+    private func beginHold(canNote: Bool, at: Date) {
         holdTask?.cancel()
-        holdTask = nil
-        pressAt = Date()
-        haptic(.medium)
-        if videoMode && canNote {
-            startNote()
-            return
+        // время касания из самого жеста: тяжёлый запуск камеры не растягивает тап до «удержания»
+        pressAt = at
+        holdShown = false
+        holdTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(tapLimit * 1_000_000_000))
+            guard !Task.isCancelled, pressing else { return }
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) { holdShown = true }
+            haptic(.medium)
         }
+        tapLock = false
         inputFocused = false
         Task { @MainActor in
             let ok = await recorder.start()
             if !ok {
                 if AVAudioApplication.shared.recordPermission == .denied { noMic = true }
                 else { store.show("Не удалось включить микрофон, попробуй ещё раз", ok: false) }
-            } else if !pressing {
-                // отпустили, пока система спрашивала доступ, — запись не начинаем
-                recorder.cancel()
+            } else if !pressing, recorder.phase == .recording {
+                // коротко нажали — пишем без удержания; держали и отпустили, пока система спрашивала доступ, — не начинаем
+                if tapLock { recorder.lock() } else { recorder.cancel() }
             }
         }
     }
 
-    private func endHold(canNote: Bool) {
-        let quick: Bool = pressAt.map { Date().timeIntervalSince($0) < 0.25 } ?? false
+    private func endHold(canNote: Bool, at: Date) {
+        // тап или удержание — по времени событий жеста (не по таймеру: занятый запуском камеры поток его задерживает)
+        let quick: Bool = pressAt.map { at.timeIntervalSince($0) < tapLimit } ?? false
         pressAt = nil
+        holdTask?.cancel()
+        holdTask = nil
+        holdShown = false
         if quick {
-            // короткое нажатие: в Telegram переключает голосовое/кружок, в других сетях — подсказка
-            if notePhase == .recording { cancelNote() } else { recorder.cancel() }
-            if canNote {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { videoMode.toggle() }
-                haptic()
-                store.show(videoMode ? "Режим кружка: удерживай кнопку, чтобы записать" : "Режим голосового: удерживай, чтобы записать")
-            } else {
-                store.show("Удерживай кнопку, чтобы записать голосовое")
-            }
+            // короткое нажатие: запись идёт без удержания — пауза, корзина и отправка в самом поле
+            tapLock = true
+            if recorder.phase == .recording { recorder.lock() }
             return
         }
         if notePhase == .recording {
@@ -1063,9 +1512,38 @@ struct ChatView: View {
         }
     }
 
+    /// Вниз после отправки или нового сообщения: сразу и ещё раз, когда пузырь встал на место (вставка анимируется).
+    private func toBottom(_ proxy: ScrollViewProxy) {
+        DispatchQueue.main.async { withAnimation(Springs.ios) { proxy.scrollTo("bottom", anchor: .bottom) } }
+    }
+
+    /// Вспышка как в Telegram: у фронтальной — белый экран и полная яркость, у основной — фонарик сзади.
+    private func setNoteFlash(_ on: Bool) {
+        haptic()
+        withAnimation(.easeOut(duration: 0.2)) { noteFlash = on }
+        applyFlash(front: cam.isFront)
+    }
+
+    /// Привести вспышку к текущей камере (после включения или переворота).
+    private func applyFlash(front: Bool) {
+        let screen = noteFlash && front
+        if screen {
+            if savedBrightness == nil { savedBrightness = UIScreen.main.brightness }
+            UIScreen.main.brightness = 1
+        } else if let b = savedBrightness {
+            UIScreen.main.brightness = b
+            savedBrightness = nil
+        }
+        cam.torch(noteFlash && !front)
+    }
+
     // MARK: кружок над полем ввода
 
-    private var recPhase: VoiceRecorder.Phase { notePhase != .idle ? notePhase : recorder.phase }
+    private var recPhase: VoiceRecorder.Phase {
+        let p = notePhase != .idle ? notePhase : recorder.phase
+        // первые доли секунды удержания запись не показываем: вдруг это тап
+        return p == .recording && pressing && !holdShown ? .idle : p
+    }
     private var recElapsed: TimeInterval { notePhase != .idle ? cam.elapsed : recorder.elapsed }
     private var isRecActive: Bool { recPhase != .idle }
 
@@ -1076,8 +1554,17 @@ struct ChatView: View {
         noteFinish = nil
         withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) { notePhase = .recording }
         if store.fixture { return }
-        // запись начнётся, когда камера включится (onChange cam.ready)
+        // запись идёт с момента касания: камера включается параллельно, файл начнётся с первого кадра
         cam.prepare()
+        cam.record()
+    }
+
+    /// Кружок из меню «+»: сразу запись без рук.
+    private func recordNoteHandsFree() {
+        videoMode = true
+        startNote()
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) { notePhase = .locked }
+        haptic(.medium)
     }
 
     /// Остановить запись: отправить, показать для прослушивания или выбросить.
@@ -1088,7 +1575,7 @@ struct ChatView: View {
             closeNote()
             return
         }
-        let tooShort: Bool = !cam.recording || (finish == .send && cam.liveElapsed < 0.8)
+        let tooShort: Bool = !cam.recording || (finish == .send && cam.liveElapsed < 0.5)
         if tooShort {
             if finish != .discard { store.show("Слишком коротко — держи кнопку дольше", ok: false) }
             noteFinish = .discard
@@ -1135,46 +1622,56 @@ struct ChatView: View {
 
     /// Живой круг камеры над полем ввода (поверх ленты), кольцо до 60 с; в режиме без рук — «сменить камеру» и «стоп».
     @ViewBuilder private var noteOverlay: some View {
-        if notePhase != .idle {
+        if notePhase != .idle && !(notePhase == .recording && pressing && !holdShown) {
             ZStack(alignment: .bottom) {
-                // как в Telegram: чат за кружком размыт
-                Rectangle().fill(.ultraThinMaterial).overlay(Color.black.opacity(0.25)).ignoresSafeArea()
-                    .allowsHitTesting(notePhase != .recording)
-                VStack(spacing: 16) {
-                    noteCircle
-                    if notePhase == .locked {
-                        HStack(spacing: 22) {
-                            noteControl(icon: "arrow.triangle.2.circlepath.camera", label: "Сменить камеру") { haptic(); cam.switchCamera() }
+                // как в Telegram: чат за кружком размыт; «вспышка» — белый экран
+                Group {
+                    if noteFlash && cam.isFront { Color.white } else { Rectangle().fill(.ultraThinMaterial).overlay(Color.black.opacity(0.25)) }
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(notePhase != .recording)
+                noteCircle
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .offset(y: -42)
+                    .transition(.scale(scale: 0.22, anchor: .bottomTrailing).combined(with: .opacity))
+                if notePhase == .recording || notePhase == .locked {
+                    HStack(spacing: 10) {
+                        noteControl(icon: "arrow.triangle.2.circlepath.camera", label: "Сменить камеру") { haptic(); cam.switchCamera() }
+                        noteControl(icon: noteFlash ? "bolt.fill" : "bolt.slash", label: noteFlash ? "Выключить вспышку" : "Вспышка",
+                                    tint: noteFlash ? Pal.ink : .white, fill: noteFlash ? .white : nil) { setNoteFlash(!noteFlash) }
+                        Spacer()
+                        if notePhase == .locked {
                             noteControl(icon: "stop.fill", label: "Стоп", tint: Pal.danger) { haptic(); stopNote(.preview) }
                         }
-                        .transition(.opacity.combined(with: .scale(scale: 0.8)))
-                    } else if notePhase == .recording {
-                        Text("Отпусти — отправится").font(Typo.body(13, .medium)).foregroundStyle(Pal.fg2)
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 84)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
-                .padding(.bottom, 118)
             }
-            .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .bottomTrailing)))
+            .transition(.opacity)
+            .onDisappear { if noteFlash { setNoteFlash(false) } }
             .accessibilityIdentifier("note-overlay")
         }
     }
 
+    /// Кружок 282: картинка камеры, внутри тонкое белое кольцо 60 секунд (дорожка 22 %), как в Telegram iOS 26.
     private var noteCircle: some View {
-        let side: CGFloat = 240
+        let side: CGFloat = 282
         return ZStack {
-            Circle().fill(Pal.fg.opacity(0.08))
+            Circle().fill(Color.black.opacity(0.3))
             noteCircleContent
                 .frame(width: side, height: side)
                 .clipShape(Circle())
-            Circle().stroke(Pal.fg.opacity(0.18), lineWidth: 4).padding(-7)
+            Circle().stroke(Color.white.opacity(0.22), lineWidth: 3.5).padding(9)
             TimelineView(.animation) { _ in
                 let progress: Double = min(1, (notePhase == .preview ? cam.elapsed : cam.liveElapsed) / CameraModel.maxDuration)
                 Circle()
                     .trim(from: 0, to: CGFloat(progress))
-                    .stroke(Pal.acc, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .stroke(Color.white, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
-            .padding(-7)
+            .padding(9)
         }
         .frame(width: side, height: side)
         .shadow(color: .black.opacity(0.35), radius: 18, y: 6)
@@ -1193,14 +1690,14 @@ struct ChatView: View {
         }
     }
 
-    private func noteControl(icon: String, label: String, tint: Color = .white, action: @escaping () -> Void) -> some View {
+    private func noteControl(icon: String, label: String, tint: Color = .white, fill: Color? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: 19, weight: .semibold)).foregroundStyle(tint)
-                .frame(width: 52, height: 52)
+            Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(tint)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(fill ?? Color(red: 24 / 255, green: 36 / 255, blue: 40 / 255).opacity(0.72)))
                 .contentShape(Circle())
         }
         .buttonStyle(PressStyle())
-        .glass(.light, in: Circle(), interactive: true)
         .accessibilityLabel(label)
     }
 
@@ -1209,14 +1706,24 @@ struct ChatView: View {
     private func send(_ conv: Conversation) async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if let e = editing {
+            haptic(.medium)
+            if text == e.body { withAnimation(Springs.ios) { editing = nil }; draft = ""; return }
+            if await store.editMessage(e.id, text: text) {
+                let id = e.id
+                withAnimation(Springs.ios) { editing = nil; highlight = id }
+                draft = ""
+                showChatToast("Сообщение изменено")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { withAnimation { if highlight == id { highlight = nil } } }
+            }
+            return
+        }
         let reply = replyTo
         draft = ""
-        store.drafts[convId] = ""
         haptic(.medium)
-        withAnimation { sending.append(text); replyTo = nil }
-        let ok = await store.send(conv.id, text: text, replyTo: reply?.id, translate: canTranslate)
-        withAnimation { sending.removeAll { $0 == text } }
-        if !ok { draft = text; replyTo = reply }
+        withAnimation(Springs.ios) { replyTo = nil }
+        store.enqueue(conv.id, text: text, replyTo: reply, translate: canTranslate)
+        store.saveDraft(convId, "")
     }
 
     private func sendVoice() async {
@@ -1263,10 +1770,13 @@ struct ChatView: View {
             pendingMedia[i].progress = 0
         }
         if store.fixture { return }
-        struct Part { var url: URL; var name: String; var mime: String; let video: Bool; let preview: UIImage? }
+        // свернули приложение — iOS даёт ещё немного времени: файл догружает фоновая сессия, а сообщение успевает уйти
+        let bg = BackgroundTime.begin("send-media")
+        defer { bg.end() }
+        struct Part { var url: URL; var name: String; var mime: String; let video: Bool; let preview: UIImage?; let edit: VideoEdit? }
         var parts: [Part] = p.album.isEmpty
-            ? [Part(url: p.url, name: p.name, mime: p.mime, video: p.kind == .video || p.kind == .note, preview: p.preview)]
-            : p.album.map { Part(url: $0.url, name: $0.name, mime: $0.mime, video: $0.video, preview: $0.preview) }
+            ? [Part(url: p.url, name: p.name, mime: p.mime, video: p.kind == .video || p.kind == .note, preview: p.preview, edit: p.edit)]
+            : p.album.map { Part(url: $0.url, name: $0.name, mime: $0.mime, video: $0.video, preview: $0.preview, edit: $0.edit) }
         let n = Double(parts.count)
         let id = p.id
         var ok = false
@@ -1277,8 +1787,8 @@ struct ChatView: View {
                 var base = Double(k)
                 if part.video && p.kind != .note {
                     let b0 = base
-                    if let small = await MediaPrep.video(part.url, progress: { f in setProgress(id, (b0 + f * 0.3) / n) }) {
-                        try? FileManager.default.removeItem(at: part.url)
+                    // исходник не удаляем: «Повторить» берёт его же (пережатое MediaPrep помнит и второй раз не жмёт)
+                    if let small = await MediaPrep.video(part.url, edit: part.edit, progress: { f in setProgress(id, (b0 + f * 0.3) / n) }) {
                         part.url = small
                         part.name = (part.name as NSString).deletingPathExtension + ".mp4"
                         part.mime = "video/mp4"
@@ -1309,6 +1819,8 @@ struct ChatView: View {
         if ok {
             for part in parts { try? FileManager.default.removeItem(at: part.url) }
             try? FileManager.default.removeItem(at: p.url)
+            MediaPrep.discard(p.url)
+            for part in p.album { try? FileManager.default.removeItem(at: part.url); MediaPrep.discard(part.url) }
             withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { pendingMedia.removeAll { $0.id == id } }
         } else if let i = pendingMedia.firstIndex(where: { $0.id == id }) {
             withAnimation { pendingMedia[i].failed = true }
@@ -1320,7 +1832,8 @@ struct ChatView: View {
         uploads[p.id]?.cancel()
         uploads[p.id] = nil
         try? FileManager.default.removeItem(at: p.url)
-        for part in p.album { try? FileManager.default.removeItem(at: part.url) }
+        MediaPrep.discard(p.url)
+        for part in p.album { try? FileManager.default.removeItem(at: part.url); MediaPrep.discard(part.url) }
         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { pendingMedia.removeAll { $0.id == p.id } }
     }
 
@@ -1386,6 +1899,14 @@ struct ChatView: View {
                              preview: first.preview, album: parts.count > 1 ? parts : []))
     }
 
+    /// Фото после «Правки» в просмотрщике — новым сообщением.
+    private func sendEditedPhoto(_ img: UIImage) async {
+        guard let data = img.jpegData(compressionQuality: 0.92), let prepared = await MediaPrep.photo(data) else { return }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("send-\(String(UUID().uuidString.prefix(8))).jpg")
+        guard (try? prepared.jpeg.write(to: url)) != nil else { return }
+        enqueue(PendingMedia(kind: .image, url: url, name: "photo-\(Int(Date().timeIntervalSince1970)).jpg", mime: "image/jpeg", preview: prepared.preview))
+    }
+
     private func localVideoFrame(_ url: URL) async -> UIImage? {
         let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         gen.appliesPreferredTrackTransform = true
@@ -1428,6 +1949,14 @@ struct ChatView: View {
         switch args[i + 1] {
         case "chat-reply":
             replyTo = msgs.last { !$0.isOut }
+        case "chat-new":
+            // непрочитанные, ссылка, уходящее и неотправленное сообщения
+            newFrom = msgs.filter { !$0.isOut }.suffix(2).first?.id
+        case "chat-sending":
+            store.outbox[convId] = [Outgoing(text: "Вот расписание: https://sguardo.ru и телефон +7 900 000-00-00", replyTo: nil, translate: false),
+                                    Outgoing(text: "Не ушло без сети", replyTo: nil, translate: false, failed: true)]
+        case "chat-up":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { unseen = 3 }
         case "chat-draft":
             draft = "Здравствуйте! Подтверждаю занятие на завтра"
         case "chat-sched":
@@ -1483,20 +2012,46 @@ struct ChatView: View {
 // MARK: - пузырь
 
 struct Bubble: View {
+    enum SendState { case sent, sending, failed }
     let message: Message
     var highlighted = false
     var canUnsend = false
     var canReact = false
     var pinned = false
+    /// собеседник прочитал (две галочки); иначе — одна «отправлено»
+    var read = false
+    /// группа подряд идущих сообщений одной стороны: углы 18/6 и хвостик у последнего
+    var isFirst = true
+    var isLast = true
+    /// клон в меню долгого нажатия: без реакций и жестов
+    var hideReactions = false
+    var interactive = true
+    /// своё сообщение ещё уходит (часы) или не ушло
+    var sendState: SendState = .sent
+    var selectMode = false
+    var selected = false
     var onReply: () -> Void = {}
     var onDelete: () -> Void = {}
     var onOpenMedia: (Int) -> Void = { _ in }
     var onQuoteTap: (String) -> Void = { _ in }
     var onReact: (String?) -> Void = { _ in }
     var onPin: () -> Void = {}
+    var onLongPress: () -> Void = {}
+    var onToggleSelect: () -> Void = {}
+    var onOpenFile: ((Attachment) -> Void)? = nil
     @State private var previewURL: URL?
     @State private var loadingFile = false
     @State private var swipe: CGFloat = 0
+    @State private var heart = 0
+
+    /// ширина медиа внутри пузыря (пузырь 268 минус поля 2,5)
+    static let mediaWidth: CGFloat = 263
+
+    /// «Перевод» совпадает с оригиналом (сообщение уже на русском) — не показываем.
+    static func sameText(_ a: String, _ b: String) -> Bool {
+        let norm: (String) -> String = { s in String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }) }
+        return norm(a) == norm(b)
+    }
 
     var body: some View {
         let out = message.isOut
@@ -1507,66 +2062,98 @@ struct Bubble: View {
         let mediaOnly: Bool = !atts.isEmpty && message.body.isEmpty && message.replyTo == nil
             && atts.allSatisfy { ($0.kind == "image" || $0.kind == "video") && $0.round != true }
         let hasMedia: Bool = atts.contains { ($0.kind == "image" || $0.kind == "video") && $0.round != true }
-        let pad: CGFloat = bare || mediaOnly || (atts.isEmpty && message.replyTo == nil) ? 0 : 4
-        HStack {
+        let tail: Bool = !bare && !mediaOnly && isLast
+        let corners = BubbleCorners.of(out: out, first: isFirst, last: isLast, tail: tail)
+        let pad: EdgeInsets = bare || mediaOnly || (atts.isEmpty && message.replyTo == nil)
+            ? EdgeInsets()
+            : (hasMedia ? EdgeInsets(top: 2.5, leading: 2.5, bottom: 2.5, trailing: 2.5) : EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+        let reactions: [Reaction] = message.reactions ?? []
+        HStack(spacing: 10) {
+            if selectMode { SelectCheck(on: selected).transition(.scale(scale: 0.6).combined(with: .opacity)) }
             if out { Spacer(minLength: 60) }
-            VStack(alignment: .leading, spacing: 4) {
-                if let q = message.replyTo {
-                    quote(q, out: out)
-                }
-                let visual: [Int] = atts.indices.filter { (atts[$0].kind == "image" || atts[$0].kind == "video") && atts[$0].round != true }
-                if visual.count > 1 {
-                    // альбом: сетка как в Telegram, время на последнем кадре
-                    AlbumGrid(ratios: visual.map { 1 / (atts[$0].aspect ?? 1) }) { k, w, h in
-                        Button { onOpenMedia(visual[k]) } label: {
-                            MediaTile(raw: atts[visual[k]].url, video: atts[visual[k]].kind == "video", width: w, corner: 0, fixedHeight: h,
-                                      thumb: atts[visual[k]].thumb)
+            VStack(alignment: out ? .trailing : .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let q = message.replyTo {
+                        quote(q, out: out)
+                    }
+                    let visual: [Int] = atts.indices.filter { (atts[$0].kind == "image" || atts[$0].kind == "video") && atts[$0].round != true }
+                    if visual.count > 1 {
+                        // альбом: мозаика как в Telegram, время на последнем кадре
+                        AlbumGrid(ratios: visual.map { 1 / (atts[$0].aspect ?? 1) }, width: Bubble.mediaWidth) { k, w, h in
+                            Button { onOpenMedia(visual[k]) } label: {
+                                MediaTile(raw: atts[visual[k]].url, video: atts[visual[k]].kind == "video", width: w, corner: 0, fixedHeight: h,
+                                          thumb: atts[visual[k]].thumb)
+                            }
+                            .buttonStyle(PressStyle())
                         }
-                        .buttonStyle(PressStyle())
+                        .clipShape(RoundedRectangle(cornerRadius: message.body.isEmpty ? 15.5 : 15.5, style: .continuous))
+                        .overlay(alignment: .bottomTrailing) { if mediaOnly { TimeOnMedia(date: message.date, out: out, read: read) } }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: mediaOnly ? 18 : 16, style: .continuous))
-                    .overlay(alignment: .bottomTrailing) { if mediaOnly { TimeOnMedia(date: message.date, out: out) } }
-                }
-                ForEach(Array(atts.enumerated()).filter { visual.count < 2 || !visual.contains($0.offset) }, id: \.offset) { i, a in
-                    attachment(a, index: i, out: out, showTime: voiceOnly, timeOnMedia: mediaOnly && i == atts.count - 1, corner: mediaOnly ? 18 : 16)
-                }
-                if !message.body.isEmpty || atts.isEmpty {
-                    textBlock(out: out)
-                        .frame(maxWidth: hasMedia ? 270 : nil, alignment: .leading)
-                    if let link = message.firstLink {
-                        LinkPreviewCard(url: link, out: out).padding(.horizontal, atts.isEmpty && message.replyTo == nil ? 6 : 0).padding(.bottom, 6)
+                    ForEach(Array(atts.enumerated()).filter { visual.count < 2 || !visual.contains($0.offset) }, id: \.offset) { i, a in
+                        attachment(a, index: i, out: out, showTime: voiceOnly, timeOnMedia: mediaOnly && i == atts.count - 1, corner: mediaOnly ? 18 : 15.5)
                     }
-                } else if !bare && !voiceOnly && !mediaOnly {
-                    // кружок и голосовое показывают время сами (капсула у круга / строка под волной)
-                    HStack { Spacer(); time(out: out) }.padding(.horizontal, 8).padding(.bottom, 2)
+                    if !message.body.isEmpty || atts.isEmpty {
+                        textBlock(out: out, inMedia: hasMedia)
+                            .frame(maxWidth: hasMedia ? Bubble.mediaWidth : nil, alignment: .leading)
+                        if let link = message.firstLink {
+                            LinkPreviewCard(url: link, out: out).padding(.horizontal, atts.isEmpty && message.replyTo == nil ? 6 : 0).padding(.bottom, 6)
+                        }
+                    } else if !bare && !voiceOnly && !mediaOnly {
+                        // кружок и голосовое показывают время сами (капсула у круга / строка под волной)
+                        HStack { Spacer(); time(out: out) }.padding(.horizontal, 8).padding(.bottom, 2)
+                    }
+                }
+                .padding(pad)
+                .background { if !bare && !mediaOnly { BubbleBackground(out: out, corners: corners, tail: tail, highlighted: highlighted) } }
+                .overlay {
+                    if (bare || mediaOnly) && highlighted {
+                        RoundedRectangle(cornerRadius: bare ? 100 : 18, style: .continuous).stroke(Pal.acc, lineWidth: 2)
+                            .shadow(color: Pal.acc.opacity(0.3), radius: 12, y: 4)
+                    }
+                }
+                .overlay(alignment: .top) { if heart > 0 { HeartBurst(key: heart).offset(y: -8) } }
+                .scaleEffect(highlighted ? 1.0 : 1.0)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    guard interactive, !selectMode, canReact else { return }
+                    haptic()
+                    heart += 1
+                    if !reactions.contains(where: { $0.mine && $0.emoji == "❤️" }) { onReact("❤️") }
+                }
+                .onLongPressGesture(minimumDuration: 0.36, maximumDistance: 9) {
+                    guard interactive, !selectMode else { return }
+                    haptic(.medium)
+                    onLongPress()
+                }
+                if !hideReactions && !reactions.isEmpty {
+                    ReactionPills(reactions: reactions, out: out) { r in
+                        guard interactive, canReact else { return }
+                        onReact(r.mine ? nil : r.emoji)
+                    }
                 }
             }
-            .padding(.horizontal, pad)
-            .padding(.vertical, pad)
-            .background { if !bare && !mediaOnly { bubbleShape(out: out) } }
-            .overlay {
-                if highlighted {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Pal.acc, lineWidth: 2)
-                }
-            }
-            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .contextMenu { menu(atts) }
-            .overlay(alignment: out ? .bottomLeading : .bottomTrailing) { reactionsRow(out: out) }
-            .padding(.bottom, (message.reactions ?? []).isEmpty ? 0 : 14)
             if !out { Spacer(minLength: 60) }
+        }
+        .overlay {
+            if selectMode {
+                Color.clear.contentShape(Rectangle()).onTapGesture { haptic(); onToggleSelect() }
+            }
         }
         .overlay(alignment: .trailing) {
             if swipe < -8 {
                 Image(systemName: "arrowshape.turn.up.left.fill")
-                    .font(.system(size: 16)).foregroundStyle(Pal.fg)
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(Pal.fg.opacity(swipe < -55 ? 0.3 : 0.15)))
-                    .offset(x: 40)
-                    .opacity(Double(min(1, -swipe / 55)))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(swipe < -50 ? Pal.onAcc : Pal.acc)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(swipe < -50 ? Pal.acc : CPal.accentSoft))
+                    .scaleEffect(0.25 + 0.89 * min(1, -swipe / 62))
+                    .offset(x: 46)
+                    .opacity(Double(min(1, -swipe / 56)))
             }
         }
         .offset(x: swipe)
-        .simultaneousGesture(swipeGesture)
+        .simultaneousGesture(swipeGesture, including: interactive && !selectMode ? .all : .subviews)
+        .animation(Springs.ios, value: selectMode)
         .quickLookPreview($previewURL)
     }
 
@@ -1576,13 +2163,13 @@ struct Bubble: View {
             .onChanged { v in
                 let dx: CGFloat = v.translation.width
                 guard dx < 0, abs(dx) > abs(v.translation.height) * 2 else { return }
-                let was: Bool = swipe < -55
-                swipe = max(-80, dx)
-                if !was && swipe < -55 { haptic() }
+                let was: Bool = swipe <= -50
+                swipe = dx < -64 ? -64 + (dx + 64) * 0.25 : dx
+                if !was && swipe <= -50 { haptic() }
             }
             .onEnded { _ in
-                if swipe < -55 { onReply() }
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { swipe = 0 }
+                if swipe <= -50 { onReply() }
+                withAnimation(Springs.ios) { swipe = 0 }
             }
     }
 
@@ -1638,19 +2225,19 @@ struct Bubble: View {
     private func quote(_ q: ReplyRef, out: Bool) -> some View {
         Button { onQuoteTap(q.id) } label: {
             HStack(spacing: 8) {
-                Rectangle().fill(Pal.acc).frame(width: 3).clipShape(Capsule())
+                Rectangle().fill(Pal.acc).frame(width: 2.5).clipShape(Capsule())
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(q.dir == "out" ? "Вы" : "Клиент").font(Typo.body(12, .semibold))
+                    Text(q.dir == "out" ? "Вы" : "Клиент").font(Typo.chat(12, .semibold))
                         .foregroundStyle(Pal.acc)
-                    Text(q.text).font(Typo.body(13)).lineLimit(2)
-                        .foregroundStyle((out ? Pal.onBubOut : Pal.fg).opacity(0.75))
+                    Text(q.text).font(Typo.chat(12.5)).lineLimit(1)
+                        .foregroundStyle((out ? CPal.bubOutText : CPal.bubInText).opacity(0.78))
                         .multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8).padding(.vertical, 6)
+            .padding(.horizontal, 8).padding(.vertical, 4.5)
             .frame(maxWidth: 260, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill((out ? Pal.onBubOut : Pal.fg).opacity(0.08)))
+            .background(UnevenRoundedRectangle(topLeadingRadius: 4, bottomLeadingRadius: 4, bottomTrailingRadius: 8, topTrailingRadius: 8, style: .continuous).fill(CPal.accentSoft))
         }
         .buttonStyle(.plain)
     }
@@ -1661,36 +2248,50 @@ struct Bubble: View {
     }
 
     private func time(out: Bool) -> some View {
-        HStack(spacing: 3) {
-            Text(Fmt.hm(message.date)).font(Typo.body(11))
-            if out { DoubleCheck(size: 10) }
+        HStack(spacing: 2.5) {
+            Text(Fmt.hm(message.date)).font(Typo.chat(11)).monospacedDigit()
+            if out {
+                switch sendState {
+                case .sent: ReadTicks(read: read, size: 10).foregroundStyle(Pal.acc)
+                case .sending: Image(systemName: "clock").font(.system(size: 9.5, weight: .medium)).accessibilityLabel("Отправляется")
+                case .failed: Image(systemName: "exclamationmark.circle.fill").font(.system(size: 11)).foregroundStyle(Pal.danger).accessibilityLabel("Не отправлено")
+                }
+            }
         }
-        .foregroundStyle((out ? Pal.onBubOut : Pal.fg).opacity(0.62))
+        .foregroundStyle(out ? CPal.bubOutMeta : CPal.bubInMeta)
     }
 
     /// Текст всегда по левому краю, перевод мелко под оригиналом, время в правом нижнем углу.
-    private func textBlock(out: Bool) -> some View {
+    /// Текст 15,5 Onest слева, перевод под тонкой чертой мелко с иконкой, время в строке справа.
+    private func textBlock(out: Bool, inMedia: Bool = false) -> some View {
         TrailingTimeLayout {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(message.body.isEmpty ? "Вложение" : message.body)
-                    .font(Typo.body(15.5))
-                    .foregroundStyle(out ? Pal.onBubOut : Pal.fg)
-                    .lineSpacing(2)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(message.body.isEmpty ? AttributedString("Вложение") : ChatLinks.text(message.body))
+                    .font(Typo.chat(15.5))
+                    .tint(Pal.acc)
+                    .tracking(-0.19)
+                    .foregroundStyle(out ? CPal.bubOutText : CPal.bubInText)
+                    .lineSpacing(2.5)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                if let tr = message.translation, !tr.text.isEmpty {
-                    Text((out ? "вы написали: " : "перевод: ") + tr.text)
-                        .font(Typo.body(13))
-                        .foregroundStyle((out ? Pal.onBubOut : Pal.fg).opacity(0.6))
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                if let tr = message.translation, !tr.text.isEmpty, !Self.sameText(tr.text, message.text ?? "") {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Rectangle().fill(CPal.separator).frame(height: 0.75)
+                        (Text(Image(systemName: "character.bubble")).foregroundColor(Pal.acc) + Text("  " + (out ? "вы написали: " : "")) + Text(ChatLinks.text(tr.text)))
+                            .font(Typo.chat(12.8))
+                            .tint(Pal.acc)
+                            .foregroundStyle(out ? CPal.bubOutMeta : CPal.text2)
+                            .lineSpacing(1.5)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             time(out: out)
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
+        .padding(.horizontal, inMedia ? 8 : 11)
+        .padding(.top, inMedia ? 7 : 7.5)
+        .padding(.bottom, inMedia ? 5.5 : 6.5)
     }
 
     @ViewBuilder private func attachment(_ a: Attachment, index: Int, out: Bool, showTime: Bool = false, timeOnMedia: Bool = false, corner: CGFloat = 16) -> some View {
@@ -1698,8 +2299,8 @@ struct Bubble: View {
         switch a.kind {
         case "image", "video" where a.round != true:
             Button { onOpenMedia(index) } label: {
-                MediaTile(raw: a.url, video: a.kind == "video", corner: corner, aspect: a.aspect, thumb: a.thumb, autoplay: a.kind == "video")
-                    .overlay(alignment: .bottomTrailing) { if timeOnMedia { TimeOnMedia(date: message.date, out: out) } }
+                MediaTile(raw: a.url, video: a.kind == "video", width: Bubble.mediaWidth, corner: corner, aspect: a.aspect, thumb: a.thumb, autoplay: a.kind == "video")
+                    .overlay(alignment: .bottomTrailing) { if timeOnMedia { TimeOnMedia(date: message.date, out: out, read: read) } }
             }
             .buttonStyle(PressStyle())
             .accessibilityLabel(a.kind == "video" ? "Видео, смотреть" : "Фото, открыть")
@@ -1725,18 +2326,40 @@ struct Bubble: View {
             .buttonStyle(PressStyle())
             .accessibilityLabel(a.round == true ? "Кружок, смотреть" : "Видео, смотреть")
         default:
-            Button { if let url { Task { await openFile(url, a) } } } label: {
-                HStack(spacing: 10) {
+            let ext: String = {
+                let e = ((a.name ?? "") as NSString).pathExtension.uppercased()
+                if !e.isEmpty { return e }
+                if a.mime == "application/pdf" { return "PDF" }
+                return "ФАЙЛ"
+            }()
+            Button {
+                // PDF открывается внутри приложения, остальное — быстрым просмотром
+                if ext == "PDF", let onOpenFile { onOpenFile(a) }
+                else if let url { Task { await openFile(url, a) } }
+            } label: {
+                HStack(spacing: 11) {
                     ZStack {
-                        Circle().fill(out ? Pal.onBubOut.opacity(0.12) : Pal.fg.opacity(0.15))
-                        if loadingFile { ProgressView() } else { Image(systemName: "doc").font(.system(size: 16)) }
+                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Pal.acc)
+                        if loadingFile { ProgressView().tint(Pal.onAcc) } else {
+                            VStack(spacing: 1) {
+                                Image(systemName: "doc.text.fill").font(.system(size: 15))
+                                Text(ext).font(Typo.chat(8.5, .bold)).lineLimit(1).minimumScaleFactor(0.6)
+                            }
+                            .foregroundStyle(Pal.onAcc)
+                        }
                     }
-                    .frame(width: 38, height: 38)
-                    Text(a.name ?? "Файл").font(Typo.body(14, .medium)).lineLimit(2)
+                    .frame(width: 44, height: 44)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(a.name ?? "Файл").font(Typo.chat(14.5, .semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                            .foregroundStyle(out ? CPal.bubOutText : CPal.bubInText)
+                        Text(ext == "PDF" ? "PDF · открыть" : "\(ext) · открыть").font(Typo.chat(12))
+                            .foregroundStyle(out ? CPal.bubOutMeta : CPal.bubInMeta)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .foregroundStyle(out ? Pal.onBubOut : Pal.fg)
-                .padding(8)
-                .frame(maxWidth: 240, alignment: .leading)
+                .padding(.horizontal, 8).padding(.vertical, 7)
+                .frame(width: 250, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())
         }
@@ -1841,4 +2464,12 @@ struct TranslateSheet: View {
 private struct ChatBottomHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// Пересчитывает содержимое, только когда поменялся ключ.
+struct Isolated<Key: Equatable, Content: View>: View, Equatable {
+    let key: Key
+    @ViewBuilder let content: () -> Content
+    nonisolated static func == (a: Isolated, b: Isolated) -> Bool { a.key == b.key }
+    var body: some View { content() }
 }

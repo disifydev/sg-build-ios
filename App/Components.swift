@@ -327,7 +327,17 @@ struct Bar: View {
     }
 }
 
-/// Две галочки «доставлено».
+/// Галочки как в Telegram: одна — отправлено, две — прочитано.
+struct ReadTicks: View {
+    let read: Bool
+    var size: CGFloat = 11
+    var body: some View {
+        if read { DoubleCheck(size: size) }
+        else { Image(systemName: "checkmark").font(.system(size: size, weight: .bold)) }
+    }
+}
+
+/// Две галочки «прочитано».
 struct DoubleCheck: View {
     var size: CGFloat = 11
     var body: some View {

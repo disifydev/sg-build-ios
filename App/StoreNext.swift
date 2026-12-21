@@ -27,7 +27,8 @@ extension Store {
         case "delta":
             let ids = (obj?["c"] as? [String]) ?? []
             lastDeltaAt = Date()
-            Task { await loadPartial(ids) }
+            deltaPending = true
+            queueDelta(ids)
         case "typing":
             guard let c = obj?["c"] as? String else { return }
             typing[c] = TypingInfo(at: Date(), kind: obj?["k"] as? String ?? "typing")
@@ -39,26 +40,56 @@ extension Store {
             guard let c = obj?["c"] as? String else { return }
             presence[c] = Presence(online: obj?["online"] as? Bool, lastSeen: obj?["lastSeen"] as? String)
         default:
-            // за дельтой сервер всегда шлёт «changed» — диалоги уже обновлены, весь кабинет не перечитываем
-            if data.contains("changed"), Date().timeIntervalSince(lastDeltaAt) > 3 { Task { await loadState() } }
+            // за дельтой сервер всегда шлёт «changed» — диалоги уже обновлены, весь кабинет не перечитываем.
+            // Раньше пропускали любой «changed» в течение 3 с после дельты: на занятом кабинете так терялся
+            // новый чат (новый клиент приходит одиночным «changed») и появлялся только при следующем перечитывании.
+            guard data.contains("changed") else { return }
+            if deltaPending { deltaPending = false; return }
+            Task { await loadState() }
         }
     }
 
-    /// Дельта: обновить только эти диалоги (/api/state?conv=…), без перечитывания всего кабинета.
+    /// Дельта: обновить изменившиеся диалоги. Несколько дельт подряд складываются в один запрос.
+    func queueDelta(_ ids: [String]) {
+        deltaIds.formUnion(ids)
+        guard deltaTask == nil else { return }
+        deltaTask = Task { [weak self] in
+            while let self, !self.deltaIds.isEmpty, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                if Task.isCancelled { return }
+                let ids = Array(self.deltaIds)
+                self.deltaIds = []
+                await self.loadPartial(ids)
+            }
+            if !Task.isCancelled { self?.deltaTask = nil }
+        }
+    }
+
+    /// Просим только эти диалоги (/api/state?conv=…). Сервер пока отвечает всем кабинетом, а приложение искало в ответе
+    /// список диалогов, не находило и молча ничего не обновляло: новые сообщения и переводы ждали перезагрузки.
+    /// Теперь понимаем оба ответа.
     func loadPartial(_ ids: [String]) async {
         guard !fixture, !ids.isEmpty else { return }
+        let my = nextTicket(), era = epoch
         do {
-            let r = try await API.get(PartialState.self, "/api/state/", query: [URLQueryItem(name: "conv", value: ids.joined(separator: ","))])
+            let (data, _) = try await API.send("GET", "/api/state/", query: [URLQueryItem(name: "conv", value: ids.joined(separator: ","))])
+            let r = try await API.decodeOff(PartialState.self, data)
+            guard era == epoch else { return }
+            for id in ids { typing[id] = nil }
+            if let full = r.state {
+                if apply(full, ticket: my) { etag = nil } else { await loadState(force: true) }
+                return
+            }
+            guard let list = r.conversations else { await loadState(force: true); return }
             var s = state
-            for c in r.conversations ?? [] {
+            for c in list {
                 if let i = s.conversations.firstIndex(where: { $0.id == c.id }) { s.conversations[i] = c }
                 else if s.contacts.contains(where: { $0.id == c.contactId }) { s.conversations.append(c) }
                 else { await loadState(force: true); return }
-                typing[c.id] = nil
             }
             let gone = Set(r.gone ?? [])
             s.conversations.removeAll { gone.contains($0.id) }
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) { state = s }
+            if !apply(s, ticket: my) { await loadState(force: true) }
         } catch {
             await loadState()
         }
@@ -106,6 +137,7 @@ extension Store {
             m[flag] = on ? (flag == "pinned" ? isoString(Date()) : "1") : nil
             if on && flag == "archived" { m["pinned"] = nil }
             if on && flag == "pinned" { m["archived"] = nil }
+            markLocalChange()
             withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { state.conversations[i].meta = m }
         }
         haptic(.medium)
@@ -165,7 +197,7 @@ extension Store {
         if fixture { show(on ? "Клиент заблокирован" : "Клиент разблокирован"); return }
         do {
             let (data, _) = try await API.send("POST", "/api/actions/", json: ["type": "blockContact", "contactId": contactId, "blocked": on])
-            if let r = try? JSONDecoder().decode(ActionResponse.self, from: data) { state = r.state }
+            if let r = try? JSONDecoder().decode(ActionResponse.self, from: data) { apply(r.state) }
             if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let w = obj["warning"] as? String, !w.isEmpty {
                 show(w)
             } else { show(on ? "Клиент заблокирован" : "Клиент разблокирован") }
@@ -207,7 +239,7 @@ extension Store {
             defer { reacting.remove(m.id) }
             do {
                 let r = try await API.post(ActionResponse.self, "/api/messages/react/", json: ["messageId": m.id, "emoji": target.map { $0 as Any } ?? NSNull()])
-                state = r.state
+                apply(r.state)
                 etag = nil
             } catch {
                 // сырой текст ошибки не показываем; вид реакции возвращаем с сервера
@@ -232,7 +264,7 @@ extension Store {
         Task {
             do {
                 let r = try await API.post(ActionResponse.self, "/api/messages/pin/", json: ["messageId": m.id, "on": on, "both": both])
-                state = r.state
+                apply(r.state)
                 etag = nil
             } catch { show(friendly(error), ok: false) }
         }
@@ -372,6 +404,7 @@ extension Store {
 
     func setCollection(_ contactId: String, kind: String, name: String, on: Bool) {
         let prefix = kind == "class" ? "класс:" : "группа:"
+        markLocalChange()
         if let i = state.contacts.firstIndex(where: { $0.id == contactId }) {
             var t = state.contacts[i].tags ?? []
             t.removeAll { $0 == prefix + name }
@@ -381,8 +414,12 @@ extension Store {
                                         folderId: old.folderId, assignee: old.assignee, note: old.note, phone: old.phone, email: old.email,
                                         tags: t, lang: old.lang, avatar: old.avatar, firstContactAt: old.firstContactAt)
         }
-        Task { await act(["type": "setCollection", "contactId": contactId, "kind": kind, "name": name, "on": on],
-                         ok: on ? "\(kind == "class" ? classTitle(name) : "Группа «\(name)»") — назначено" : "Снято") }
+        Task {
+            let done = await act(["type": "setCollection", "contactId": contactId, "kind": kind, "name": name, "on": on],
+                                 ok: on ? "\(kind == "class" ? classTitle(name) : "Группа «\(name)»") — назначено" : "Снято")
+            // не получилось — вернуть, как на сервере
+            if !done { await loadState(force: true) }
+        }
     }
 
     /// Класс у клиента один: снять прежний, поставить новый.
@@ -593,7 +630,7 @@ extension Store {
         if fixture { if let ok { show(ok) }; return true }
         do {
             let r = try await API.call(ActionResponse.self, method, path, json: json)
-            state = r.state
+            apply(r.state)
             etag = nil
             if let ok { show(ok) }
             return true
@@ -730,6 +767,28 @@ extension Store {
             let names = PhoneBook.loadNames()
             await MainActor.run { self.bookNames = names }
         }
+    }
+
+    /// Новый чат: найти человека в Telegram (по @имени или номеру) или WhatsApp (по номеру) и открыть диалог.
+    /// nil — получилось, иначе текст ошибки.
+    func startChat(network: String, username: String? = nil, phone: String? = nil, name: String? = nil) async -> String? {
+        if fixture { return "В демо новый чат не создаётся" }
+        struct R: Decodable, Sendable { let conversationId: String?; let state: AppState }
+        var json: [String: Any] = ["network": network]
+        if let username { json["username"] = username }
+        if let phone { json["phone"] = phone }
+        if let name, !name.isEmpty { json["name"] = String(name.prefix(80)) }
+        let my = nextTicket(), era = epoch
+        do {
+            let (data, _) = try await API.send("POST", "/api/conversations/start/", json: json, timeout: 60)
+            let r = try await API.decodeOff(R.self, data)
+            guard era == epoch else { return "Аккаунт сменился" }
+            if !apply(r.state, ticket: my) { await loadState(force: true) }
+            etag = nil
+            guard let id = r.conversationId else { return "Не получилось открыть чат" }
+            open(.chat(id))
+            return nil
+        } catch { return friendly(error) }
     }
 
     /// «Добавить в контакты»: имя и номер (или ссылка на профиль в соцсети) — в телефонную книгу.

@@ -131,12 +131,30 @@ final class Store {
     @ObservationIgnored private var pendingRead: Set<String> = []
     @ObservationIgnored private var readTask: Task<Void, Never>?
 
+    /// отправляемые тексты по чатам
+    var outbox: [String: [Outgoing]] = [:]
+    @ObservationIgnored var sendingNow = Set<String>()
+    /// перевод входящих по чатам
+    var translating: [String: TranslatePhase] = [:]
+    @ObservationIgnored var translateBusy = Set<String>()
+    @ObservationIgnored var translateAgain = Set<String>()
+    @ObservationIgnored private var mergeCache: [String: (recent: [Message], full: [Message], merged: [Message])] = [:]
+    /// номер запроса за состоянием: ответ, который начали раньше уже показанного, не откатывает экран назад
+    @ObservationIgnored private var ticket = 0
+    @ObservationIgnored private var appliedTicket = 0
+    @ObservationIgnored var deltaIds = Set<String>()
+    @ObservationIgnored var deltaTask: Task<Void, Never>?
+    /// растёт при смене аккаунта: ответы прошлого кабинета выбрасываются
+    @ObservationIgnored var epoch = 0
+
     @ObservationIgnored var etag: String?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     /// последняя строка из /api/events (включая ping раз в 20 с) — по ней сторож переподключает поток
     @ObservationIgnored var lastEventAt = Date.distantPast
     /// последняя дельта: следующий за ней «changed» не перечитывает весь кабинет второй раз
     @ObservationIgnored var lastDeltaAt = Date.distantPast
+    /// Пришла дельта — следующий «changed» её пара, его пропускаем. Одиночный «changed» (новый клиент, папки…) — перечитываем всё.
+    @ObservationIgnored var deltaPending = false
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var reloadPending = false
@@ -169,13 +187,27 @@ final class Store {
         return out
     }
 
+    /// Вся переписка чата. Для недавних сообщений главный — свежий ответ сервера: раньше побеждала копия истории,
+    /// снятая при открытии, и перевод, правка или реакция не появлялись до перезапуска приложения.
     func messages(_ convId: String) -> [Message] {
         let recent = conversation(convId)?.messages ?? []
         guard let full = fullHistory[convId] else { return recent }
-        var ids = Set(full.map(\.id))
-        var merged = full
-        for m in recent where !ids.contains(m.id) { merged.append(m); ids.insert(m.id) }
-        return merged.sorted { $0.at < $1.at }
+        if let c = mergeCache[convId], c.recent == recent, c.full == full { return c.merged }
+        let fresh = Dictionary(recent.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+        let from = recent.first?.at
+        var merged: [Message] = []
+        merged.reserveCapacity(full.count + recent.count)
+        var ids = Set<String>()
+        for m in full {
+            if let f = fresh[m.id] { merged.append(f); ids.insert(m.id) }
+            // в свежем окне его больше нет — сообщение удалили
+            else if let from, m.at > from { continue }
+            else { merged.append(m); ids.insert(m.id) }
+        }
+        for m in recent where !ids.contains(m.id) { merged.append(m) }
+        merged.sort { $0.at < $1.at }
+        mergeCache[convId] = (recent, full, merged)
+        return merged
     }
 
     // MARK: - запуск
@@ -192,7 +224,8 @@ final class Store {
         do {
             let me = try await API.get(MeResponse.self, "/api/auth/me/")
             user = me.user
-            await loadState(force: true)
+            await firstLoad()
+            guard user != nil else { return }
             phase = .ready
             startLive()
             afterLogin()
@@ -216,7 +249,7 @@ final class Store {
             user = me.user
         } catch {}
         etag = nil
-        await loadState(force: true)
+        await firstLoad()
         withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) { phase = .ready }
         startLive()
         afterLogin()
@@ -250,6 +283,10 @@ final class Store {
         state = .empty
         account = nil
         fullHistory = [:]
+        epoch += 1
+        mergeCache = [:]; outbox = [:]; sendingNow = []; translating = [:]; translateBusy = []; translateAgain = []
+        deltaTask?.cancel(); deltaTask = nil; deltaIds = []
+        appliedTicket = nextTicket()
         typing = [:]; presence = [:]; serverDrafts = [:]; scheduled = [:]; lessons = []; findings = []; suggestions = []
         aiProfiles = [:]; linkPreviews = [:]; lessonSubject = [:]; extraClasses = []; collectionFilter = "all"
         drafts = [:]
@@ -278,6 +315,7 @@ final class Store {
         if loading && !force { reloadPending = true; return }
         loading = true
         defer { loading = false }
+        let my = nextTicket(), era = epoch
         do {
             var headers: [String: String] = [:]
             if !force, let etag { headers["If-None-Match"] = etag }
@@ -286,32 +324,51 @@ final class Store {
             for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
             let (data, resp) = try await API.session.data(for: req)
             guard let http = resp as? HTTPURLResponse else { return }
-            if http.statusCode == 304 { lastError = nil; return }
+            guard era == epoch else { return }
+            if http.statusCode == 304 { lastError = nil; rerunIfPending(); return }
             if http.statusCode == 401 { await logout(); return }
             if http.statusCode >= 400 { throw APIError(status: http.statusCode, message: API.errorText(data, status: http.statusCode)) }
-            let r = try API.decode(StateResponse.self, data)
-            etag = http.value(forHTTPHeaderField: "Etag")
-            apply(r.state)
+            let r = try await API.decodeOff(StateResponse.self, data)
+            guard era == epoch else { return }
+            // пока качали, экран обновил более новый ответ — этот пропускаем, свежее заберём следующим запросом
+            if apply(r.state, ticket: my) { etag = http.value(forHTTPHeaderField: "Etag") } else { reloadPending = true }
             if let u = r.user { user = u }
             lastError = nil
             if PayBook.shared.server == nil { Task { await PayBook.shared.sync(self) } }
         } catch {
             lastError = friendly(error)
         }
-        if reloadPending {
-            reloadPending = false
-            Task { await loadState() }
-        }
+        rerunIfPending()
     }
 
-    private func apply(_ s: AppState) {
+    private func rerunIfPending() {
+        guard reloadPending else { return }
+        reloadPending = false
+        Task { await loadState() }
+    }
+
+    func nextTicket() -> Int { ticket += 1; return ticket }
+
+    /// Мгновенная правка на экране: запросы, начатые до неё, уже не вернут старое.
+    func markLocalChange() { appliedTicket = nextTicket() }
+
+    /// Показать состояние с сервера. false — ответ устарел. Не изменилось — экран не перерисовываем.
+    @discardableResult
+    func apply(_ s: AppState, ticket my: Int? = nil, animated: Bool = true) -> Bool {
+        if let my {
+            if my < appliedTicket { return false }
+            appliedTicket = my
+        }
         var s = s
         // отложенное «прочитано» (ждёт конца тоста) не должно откатываться свежим состоянием с сервера
         if !pendingRead.isEmpty {
             for i in s.conversations.indices where pendingRead.contains(s.conversations[i].id) { s.conversations[i].unread = 0 }
         }
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) { state = s }
+        if s == state { return true }
+        if animated { withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) { state = s } }
+        else { state = s }
         scheduleReminderNotifications()
+        return true
     }
 
     func loadAccount() async {
@@ -320,7 +377,12 @@ final class Store {
     }
 
     func loadHistory(_ convId: String) async {
-        guard !fixture, (conversation(convId)?.older ?? 0) > 0, fullHistory[convId] == nil else { return }
+        guard !fixture, let c = conversation(convId), (c.older ?? 0) > 0 else { return }
+        // копия есть и стыкуется со свежими сообщениями — хватит её; если между ними дыра, берём заново
+        if let full = fullHistory[convId] {
+            let ids = Set(full.map(\.id))
+            if c.messages.contains(where: { ids.contains($0.id) }) { return }
+        }
         if let r = try? await API.get(HistoryResponse.self, "/api/history/", query: [URLQueryItem(name: "c", value: convId)]) {
             fullHistory[convId] = r.messages
         }
@@ -330,9 +392,11 @@ final class Store {
     @discardableResult
     func act(_ body: [String: Any], ok: String? = nil) async -> Bool {
         if fixture { if let ok { show(ok) }; return true }
+        let my = nextTicket(), era = epoch
         do {
-            let r = try await API.post(ActionResponse.self, "/api/actions/", json: body)
-            apply(r.state)
+            let r = try await fetchState("/api/actions/", json: body)
+            guard era == epoch else { return false }
+            apply(r, ticket: my)
             etag = nil
             if let ok { show(ok) }
             return true
@@ -342,8 +406,26 @@ final class Store {
         }
     }
 
+    /// Запрос, который возвращает весь кабинет: разбор ответа не на главном потоке.
+    func fetchState(_ path: String, json: [String: Any], timeout: TimeInterval? = nil) async throws -> AppState {
+        let (data, _) = try await API.send("POST", path, json: json, timeout: timeout)
+        return try await API.decodeOff(ActionResponse.self, data).state
+    }
+
     func send(_ convId: String, text: String, attachments: [Attachment] = [], round: Bool = false, replyTo: String? = nil, translate: Bool = false) async -> Bool {
         if fixture { show("Отправлено"); return true }
+        do {
+            try await deliver(convId, text: text, attachments: attachments, round: round, replyTo: replyTo, translate: translate) { _ in }
+            return true
+        } catch {
+            show(friendly(error), ok: false)
+            return false
+        }
+    }
+
+    /// Сама отправка. `done` выполняется в тот же миг, что и показ нового состояния: заглушка сменяется настоящим сообщением без мигания.
+    private func deliver(_ convId: String, text: String, attachments: [Attachment] = [], round: Bool = false, replyTo: String?, translate: Bool,
+                         quiet: Bool = false, done: (AppState) -> Void) async throws {
         var json: [String: Any] = ["conversationId": convId, "text": text]
         if !attachments.isEmpty {
             let items: [[String: Any]] = attachments.compactMap { $0.mediaId }.map { id in
@@ -353,23 +435,142 @@ final class Store {
         }
         if let replyTo { json["replyTo"] = replyTo }
         if translate && translateOut && translateOn && aiConsent == true && !text.isEmpty { json["translate"] = true }
-        do {
-            let r = try await API.post(ActionResponse.self, "/api/messages/send/", json: json)
-            apply(r.state)
-            etag = nil
-            return true
-        } catch {
-            show(friendly(error), ok: false)
-            return false
-        }
+        let my = nextTicket(), era = epoch
+        // мессенджер и переводчик на сервере могут отвечать дольше обычных 30 с
+        let st = try await fetchState("/api/messages/send/", json: json, timeout: 90)
+        guard era == epoch else { return }
+        done(st)
+        if !apply(st, ticket: my, animated: !quiet) { Task { await loadState(force: true) } }
+        etag = nil
     }
 
-    /// Перевести входящие диалога на язык менеджера (POST /api/translate — сервер переводит только непереведённое, с кэшем).
+    // MARK: - очередь отправки текста
+
+    /// Заглушки, которые ещё не пришли с сервера настоящими сообщениями.
+    func pendingTexts(_ convId: String, _ msgs: [Message]) -> [Outgoing] {
+        (outbox[convId] ?? []).filter { !$0.delivered(in: msgs) }
+    }
+
+    /// Текст появляется в ленте сразу, поле ввода свободно; сообщения чата уходят строго по порядку.
+    func enqueue(_ convId: String, text: String, replyTo: Message?, translate: Bool) {
+        let o = Outgoing(text: text, replyTo: replyTo, translate: translate)
+        withAnimation(Springs.ios) { outbox[convId, default: []].append(o) }
+        Task { await drain(convId) }
+    }
+
+    func retrySend(_ convId: String, _ id: String) {
+        guard let i = outbox[convId]?.firstIndex(where: { $0.id == id }) else { return }
+        withAnimation(Springs.ios) { outbox[convId]?[i].failed = false }
+        Task { await drain(convId) }
+    }
+
+    func dropSend(_ convId: String, _ id: String) {
+        withAnimation(Springs.ios) { outbox[convId]?.removeAll { $0.id == id } }
+    }
+
+    private func drain(_ convId: String) async {
+        guard !sendingNow.contains(convId) else { return }
+        sendingNow.insert(convId)
+        defer { sendingNow.remove(convId) }
+        let era = epoch
+        let bg = BackgroundTime.begin("send-text")
+        defer { bg.end() }
+        while era == epoch, let o = outbox[convId]?.first(where: { !$0.failed }) {
+            if fixture {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                var m = o.message
+                m = Message(id: "sent-" + o.id, dir: "out", text: m.text, at: m.at, author: nil, attachments: nil, translation: nil, replyTo: m.replyTo)
+                if let i = state.conversations.firstIndex(where: { $0.id == convId }) { state.conversations[i].messages.append(m) }
+                outbox[convId]?.removeAll { $0.id == o.id }
+                continue
+            }
+            // при повторе снимок прежний: если прошлая попытка всё-таки дошла, второй раз не отправим
+            if let k = outbox[convId]?.firstIndex(where: { $0.id == o.id }) {
+                if o.known == nil { outbox[convId]?[k].known = Set(messages(convId).map(\.id)) }
+                else if o.delivered(in: messages(convId)) { outbox[convId]?.remove(at: k); continue }
+            }
+            do {
+                try await deliver(convId, text: o.text, replyTo: o.replyTo?.id, translate: o.translate, quiet: true) { _ in
+                    outbox[convId]?.removeAll { $0.id == o.id }
+                }
+            } catch {
+                guard era == epoch else { return }
+                await sendFailed(convId, o, error)
+            }
+        }
+        if outbox[convId]?.isEmpty == true { outbox[convId] = nil }
+    }
+
+    private func sendFailed(_ convId: String, _ o: Outgoing, _ error: Error) async {
+        // длинный текст ушёл частично: сервер вернул остаток, «Повторить» отправит только его
+        struct Rest: Decodable { struct R: Decodable { let text: String?; let translated: Bool? }; let rest: R?; let state: AppState? }
+        if let body = (error as? APIError)?.body, let r = try? await API.decodeOff(Rest.self, body), let rest = r.rest?.text, !rest.isEmpty {
+            if let st = r.state { apply(st) }
+            if let i = outbox[convId]?.firstIndex(where: { $0.id == o.id }) {
+                outbox[convId]?[i].text = rest
+                if r.rest?.translated == true { outbox[convId]?[i].translate = false }
+                outbox[convId]?[i].known = nil
+                withAnimation(Springs.ios) { outbox[convId]?[i].failed = true }
+            }
+            show(friendly(error), ok: false)
+            return
+        }
+        // связь оборвалась: сообщение могло уйти, сперва сверяемся с сервером
+        if !(error is APIError) { await loadState(force: true) }
+        guard let i = outbox[convId]?.firstIndex(where: { $0.id == o.id }) else { return }
+        if outbox[convId]?[i].delivered(in: messages(convId)) == true { outbox[convId]?.remove(at: i); return }
+        withAnimation(Springs.ios) { outbox[convId]?[i].failed = true }
+        haptic(.rigid)
+        show(friendly(error), ok: false)
+    }
+
+    // MARK: - перевод входящих
+
+    /// Есть ли входящий текст без перевода (сервер ставит отметку и тем, что уже на русском).
+    func untranslated(_ convId: String) -> String? {
+        (conversation(convId)?.messages ?? []).last { !$0.isOut && $0.translation == nil && $0.body.contains(where: \.isLetter) }?.id
+    }
+
+    /// Перевести входящие диалога (POST /api/translate — сервер берёт до 30 непереведённых).
+    /// Зовётся при открытии чата и на каждое новое входящее; при сбое повторяет сам, потом показывает «Повторить».
     func translateIncoming(_ convId: String) async {
         guard !fixture, translateOn, aiConsent == true else { return }
-        if let r = try? await API.post(ActionResponse.self, "/api/translate/", json: ["conversationId": convId]) {
-            apply(r.state)
-            etag = nil
+        // уже переводим этот чат — после ответа пройдём ещё раз, новое не потеряется
+        if translateBusy.contains(convId) { translateAgain.insert(convId); return }
+        translateBusy.insert(convId)
+        defer { translateBusy.remove(convId) }
+        let era = epoch
+        var attempt = 0
+        while era == epoch {
+            translateAgain.remove(convId)
+            let before = untranslated(convId)
+            if before != nil, translating[convId] != .working { withAnimation(Springs.ios) { translating[convId] = .working } }
+            do {
+                let my = nextTicket()
+                // до 30 сообщений, у сервера до 25 с на каждый переводчик: обычных 30 с не хватало, и ответ терялся
+                let st = try await fetchState("/api/translate/", json: ["conversationId": convId], timeout: 120)
+                guard era == epoch else { return }
+                if !apply(st, ticket: my) { await loadState(force: true) }
+                etag = nil
+                let left = untranslated(convId)
+                if left == nil || (left == before && attempt >= 1) {
+                    if translateAgain.contains(convId) { attempt = 0; continue }
+                    withAnimation(Springs.ios) { translating[convId] = nil }
+                    return
+                }
+                if left != before { attempt = 0 } else { attempt += 1; try? await Task.sleep(nanoseconds: 3_000_000_000) }
+            } catch {
+                guard era == epoch else { return }
+                attempt += 1
+                // 4xx повторять незачем: перевод выключен или чата нет
+                let status = (error as? APIError)?.status ?? 0
+                let giveUp = (400..<500).contains(status) && status != 408 && status != 429
+                if attempt >= 4 || giveUp {
+                    withAnimation(Springs.ios) { translating[convId] = before == nil ? nil : .failed(friendly(error)) }
+                    return
+                }
+                try? await Task.sleep(nanoseconds: [2, 6, 15][attempt - 1] * 1_000_000_000)
+            }
         }
     }
 
@@ -397,6 +598,20 @@ final class Store {
 
     /// Удалить своё сообщение у клиента (Telegram, WhatsApp по QR) и из переписки.
     @discardableResult
+    /// Изменить своё отправленное сообщение (текст или подпись) — у клиента тоже (Telegram, WhatsApp).
+    func editMessage(_ messageId: String, text: String) async -> Bool {
+        if fixture { show("Сообщение изменено"); return true }
+        do {
+            let r = try await API.post(ActionResponse.self, "/api/messages/edit/", json: ["messageId": messageId, "text": text])
+            apply(r.state)
+            etag = nil
+            return true
+        } catch {
+            show(friendly(error), ok: false)
+            return false
+        }
+    }
+
     func unsend(_ messageId: String, convId: String) async -> Bool {
         if fixture { show("Удалено у всех"); return true }
         do {
@@ -415,15 +630,27 @@ final class Store {
         }
     }
 
+    /// Папка на экране меняется сразу; ответ сервера её подтвердит, ошибка — вернёт.
+    func moveLocally(_ contactIds: [String], to folderId: String) {
+        markLocalChange()
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) {
+            for i in state.contacts.indices where contactIds.contains(state.contacts[i].id) {
+                state.contacts[i] = state.contacts[i].with(folderId: folderId)
+            }
+        }
+    }
+
     /// Действия по клиенту с кнопкой «Отменить»: после выполнения сравниваем состояние до и после
     /// и собираем обратные действия (папка, метки, напоминания, оплаты/обещания).
     @discardableResult
     func perform(_ bodies: [[String: Any]], contactId: String, ok: String) async -> Bool {
         let before = state
+        if !fixture, let f = bodies.first(where: { $0["type"] as? String == "move" })?["folderId"] as? String { moveLocally([contactId], to: f) }
         var done = 0
         for b in bodies {
             if await act(b) { done += 1 } else { break }
         }
+        if done < bodies.count { await loadState(force: true) }
         guard done > 0 else { return false }
         let undo = Store.undoActions(before: before, after: state, contactId: contactId)
         if undo.isEmpty || fixture {
@@ -536,10 +763,12 @@ final class Store {
         })
         let todo: [String] = contactIds.filter { contact($0)?.folderId != folderId }
         guard !todo.isEmpty else { show("Они уже в этой папке"); return false }
+        moveLocally(todo, to: folderId)
         var done: [String] = []
         for cid in todo {
             if await act(["type": "move", "contactId": cid, "folderId": folderId]) { done.append(cid) } else { break }
         }
+        if done.count < todo.count { await loadState(force: true) }
         guard !done.isEmpty else { return false }
         var back: [[String: Any]] = []
         for cid in done {
@@ -631,6 +860,15 @@ final class Store {
         })
     }
 
+    /// Повторить загрузку при плохой сети: первый вход не должен кончаться пустым экраном.
+    func firstLoad() async {
+        for wait in [0, 2, 5] as [UInt64] {
+            if wait > 0 { try? await Task.sleep(nanoseconds: wait * 1_000_000_000) }
+            await loadState(force: true)
+            if lastError == nil || phase == .login { return }
+        }
+    }
+
     func markRead(_ convId: String) {
         guard let c = conversation(convId), c.unread > 0 else { return }
         if let i = state.conversations.firstIndex(where: { $0.id == convId }) { state.conversations[i].unread = 0 }
@@ -689,8 +927,9 @@ final class Store {
                 var req = URLRequest(url: API.url("/api/events/"))
                 req.timeoutInterval = 600
                 req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-                let (bytes, resp) = try await API.session.bytes(for: req)
+                let (bytes, resp) = try await API.live.bytes(for: req)
                 if (resp as? HTTPURLResponse)?.statusCode == 200 {
+                    deltaPending = false
                     var event = "message"
                     for try await line in bytes.lines {
                         if Task.isCancelled { break }
