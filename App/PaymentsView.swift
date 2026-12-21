@@ -73,18 +73,18 @@ struct PaymentsView: View {
         }
         .refreshable { await store.loadState(force: true) }
         .screenBackground(store.wall)
-        .navigationTitle("Оплаты")
-        .navigationBarTitleDisplayMode(.large)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+        .tabHeader {
+            TabHeader(title: "Оплаты") {
                 Menu {
                     Button { invoice = true } label: { Label("Выставить счёт", systemImage: "doc.text") }
                     Button { newPay = true } label: { Label("Записать оплату", systemImage: "checkmark.circle") }
                     Divider()
                     Button { store.open(.billing) } label: { Label("Реквизиты и услуги", systemImage: "slider.horizontal.3") }
                 } label: {
-                    Image(systemName: "plus").font(.system(size: 17, weight: .semibold))
+                    Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(Pal.onAcc)
+                        .frame(width: 44, height: 44).background(Circle().fill(Pal.acc)).contentShape(Circle())
                 }
+                .accessibilityLabel("Добавить оплату или счёт")
                 .accessibilityIdentifier("pay-add")
             }
         }

@@ -86,6 +86,9 @@ struct ChatView: View {
     let convId: String
     @State private var trHint = false
     @State private var draft = ""
+    /// ссылка в набираемом тексте: над полем видно, как её увидит клиент
+    @State private var draftLink: URL?
+    @State private var hiddenLink: URL?
     /// лента стоит у последнего сообщения — только тогда новые сообщения её двигают
     @State private var atBottom = true
     /// пришло, пока читали историю (число на кнопке «вниз»)
@@ -235,6 +238,13 @@ struct ChatView: View {
             // иностранный чат: первое использование перевода — спросить согласие на отправку в ИИ-сервисы
             if let c = contact, foreignLang(c) != nil, store.translateOn, store.aiConsent == nil, !store.fixture { _ = await store.ensureAI(askAgain: false) }
             await store.translateIncoming(convId)
+        }
+        .task(id: draft) {
+            // ждём паузу в наборе: ссылку ищем не на каждую букву
+            if !draft.isEmpty { try? await Task.sleep(nanoseconds: 350_000_000) }
+            if Task.isCancelled { return }
+            let link = ChatLinks.first(draft)
+            if link != draftLink { withAnimation(Springs.ios) { draftLink = link } }
         }
         // новое входящее в открытом чате: перевести и отметить прочитанным сразу, а не при следующем открытии
         .onChange(of: store.conversation(convId)?.messages.last { !$0.isOut }?.id) { _, id in
@@ -919,6 +929,11 @@ struct ChatView: View {
             }
             if let r = replyTo, !isRecActive {
                 replyBar(r)
+            }
+            if let link = draftLink, link != hiddenLink, !isRecActive, editing == nil {
+                DraftLinkBar(url: link) { withAnimation(Springs.ios) { hiddenLink = link } }
+                    .id(link)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if !(store.scheduled[conv.id] ?? []).isEmpty, !isRecActive {
                 scheduledBar(conv)
@@ -1961,6 +1976,10 @@ struct ChatView: View {
                                     Outgoing(text: "Не ушло без сети", replyTo: nil, translate: false, failed: true)]
         case "chat-up":
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { unseen = 3 }
+        case "chat-link":
+            draft = "Вот программа курса: https://sguardo.ru/ege"
+        case "chat-menu":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { withAnimation(Springs.ios) { menuMsg = msgs.last { !$0.isOut && !$0.body.isEmpty } } }
         case "chat-draft":
             draft = "Здравствуйте! Подтверждаю занятие на завтра"
         case "chat-sched":
@@ -2046,6 +2065,7 @@ struct Bubble: View {
     @State private var previewURL: URL?
     @State private var loadingFile = false
     @State private var swipe: CGFloat = 0
+    @State private var held = false
     @State private var heart = 0
 
     /// ширина медиа внутри пузыря (пузырь 268 минус поля 2,5)
@@ -2099,7 +2119,7 @@ struct Bubble: View {
                     if !message.body.isEmpty || atts.isEmpty {
                         textBlock(out: out, inMedia: hasMedia)
                             .frame(maxWidth: hasMedia ? Bubble.mediaWidth : nil, alignment: .leading)
-                        if let link = message.firstLink {
+                        if let link = ChatLinks.first(message.body) {
                             LinkPreviewCard(url: link, out: out).padding(.horizontal, atts.isEmpty && message.replyTo == nil ? 6 : 0).padding(.bottom, 6)
                         }
                     } else if !bare && !voiceOnly && !mediaOnly {
@@ -2116,7 +2136,8 @@ struct Bubble: View {
                     }
                 }
                 .overlay(alignment: .top) { if heart > 0 { HeartBurst(key: heart).offset(y: -8) } }
-                .scaleEffect(highlighted ? 1.0 : 1.0)
+                // пока держат палец, пузырь чуть поджимается — видно, что сейчас откроется меню
+                .scaleEffect(held ? 0.96 : 1, anchor: out ? .trailing : .leading)
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) {
                     guard interactive, !selectMode, canReact else { return }
@@ -2127,7 +2148,11 @@ struct Bubble: View {
                 .onLongPressGesture(minimumDuration: 0.36, maximumDistance: 9) {
                     guard interactive, !selectMode else { return }
                     haptic(.medium)
+                    held = false
                     onLongPress()
+                } onPressingChanged: { p in
+                    guard interactive, !selectMode else { return }
+                    withAnimation(p ? .easeOut(duration: 0.3).delay(0.08) : .spring(response: 0.3, dampingFraction: 0.65)) { held = p }
                 }
                 if !hideReactions && !reactions.isEmpty {
                     ReactionPills(reactions: reactions, out: out) { r in
@@ -2156,25 +2181,9 @@ struct Bubble: View {
             }
         }
         .offset(x: swipe)
-        .simultaneousGesture(swipeGesture, including: interactive && !selectMode ? .all : .subviews)
+        .replySwipe(enabled: interactive && !selectMode, offset: $swipe, onReply: onReply)
         .animation(Springs.ios, value: selectMode)
         .quickLookPreview($previewURL)
-    }
-
-    /// Смахнуть пузырь влево — ответить (как в Telegram).
-    private var swipeGesture: some Gesture {
-        DragGesture(minimumDistance: 24)
-            .onChanged { v in
-                let dx: CGFloat = v.translation.width
-                guard dx < 0, abs(dx) > abs(v.translation.height) * 2 else { return }
-                let was: Bool = swipe <= -50
-                swipe = dx < -64 ? -64 + (dx + 64) * 0.25 : dx
-                if !was && swipe <= -50 { haptic() }
-            }
-            .onEnded { _ in
-                if swipe <= -50 { onReply() }
-                withAnimation(Springs.ios) { swipe = 0 }
-            }
     }
 
     /// Реакции под пузырём, как в Telegram: наша подсвечена, нажатие снимает.

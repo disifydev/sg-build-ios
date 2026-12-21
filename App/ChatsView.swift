@@ -164,6 +164,10 @@ struct ChatsView: View {
             withAnimation(.easeOut(duration: 0.2)) { found = Array(r.prefix(15)) }
         }
         .chatDeleteDialog($deleting)
+        .onChange(of: store.chatFolder, initial: true) { _, f in
+            // «Показать всех» на сводке открывает список на «Ждут ответа»
+            if f == "waiting" { quick = "waiting"; store.chatFolder = "all" }
+        }
         #if DEBUG
         .onAppear {
             let a = ProcessInfo.processInfo.arguments
@@ -180,8 +184,7 @@ struct ChatsView: View {
     }
 
     private var normalHeader: some View {
-        ZStack {
-            Text(title).font(Typo.body(17, .semibold)).foregroundStyle(Pal.fg)
+        TabHeader(title: title, subtitle: headerLine) {
             HStack(spacing: 8) {
                 Menu {
                     Button { showFolders = true } label: { Label("Изменить папки", systemImage: "folder.badge.gearshape") }
@@ -190,13 +193,10 @@ struct ChatsView: View {
                         Button { store.open(.archive) } label: { Label("Архив", systemImage: "archivebox") }
                     }
                 } label: {
-                    Text("Изм.").font(Typo.body(17)).foregroundStyle(Pal.fg)
-                        .padding(.horizontal, 16).frame(height: 44)
-                        .contentShape(Capsule())
-                        .glassCapsule(interactive: true)
+                    GlassIcon(system: "ellipsis")
                 }
+                .accessibilityLabel("Папки, выбор чатов, архив")
                 .accessibilityIdentifier("chats-edit")
-                Spacer()
                 Menu {
                     Button { haptic(); net = "all" } label: { Label("Все сети", systemImage: net == "all" ? "checkmark" : "circle.grid.2x2") }
                     ForEach(nets, id: \.self) { n in
@@ -220,33 +220,37 @@ struct ChatsView: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 6) {
+                    ZStack {
                         if net == "all" {
                             HStack(spacing: -4) {
                                 Circle().fill(Color(hex: 0x2AABEE)).frame(width: 12, height: 12)
                                 Circle().fill(Color(hex: 0x25D366)).frame(width: 12, height: 12)
                             }
                         } else {
-                            NetLogo(net: netNetwork, size: 16)
+                            NetLogo(net: netNetwork, size: 22)
                         }
-                        Text(netTitle).font(Typo.body(17)).foregroundStyle(Pal.fg).lineLimit(1)
                     }
-                    .padding(.horizontal, 14).frame(height: 44)
-                    .contentShape(Capsule())
-                    .glassCapsule(interactive: true)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+                    .glass(.light, in: Circle(), interactive: true)
                 }
+                .accessibilityLabel("Сеть: " + netTitle)
                 Button { haptic(); newChat = true } label: {
-                    Image(systemName: "square.and.pencil").font(.system(size: 18, weight: .medium)).foregroundStyle(Pal.fg)
-                        .frame(width: 44, height: 44).contentShape(Circle())
+                    Image(systemName: "square.and.pencil").font(.system(size: 18, weight: .semibold)).foregroundStyle(Pal.onAcc)
+                        .frame(width: 44, height: 44).background(Circle().fill(Pal.acc)).contentShape(Circle())
                 }
                 .buttonStyle(PressStyle())
-                .glass(.light, in: Circle(), interactive: true)
                 .accessibilityLabel("Новый чат")
                 .accessibilityIdentifier("chats-new")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
+    }
+
+    /// Под заголовком: выбранная сеть или сколько непрочитанных.
+    private var headerLine: String? {
+        if net != "all" { return netTitle }
+        let n = store.totalUnread
+        return n > 0 ? ruCount(n, "непрочитанное", "непрочитанных", "непрочитанных") : nil
     }
 
     private var selectHeader: some View {
@@ -284,10 +288,10 @@ struct ChatsView: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(height: 40)
-        .glassCapsule()
+        .frame(height: 42)
+        .background(Capsule().fill(Pal.fill))
         .padding(.horizontal, 16)
-        .padding(.top, 10)
+        .padding(.top, 2)
     }
 
     // MARK: полосы фильтров
@@ -381,7 +385,7 @@ struct ChatsView: View {
         }
         if !q.isEmpty { return "Ничего не нашли по запросу «\(q)»" }
         if quick == "waiting" { return "Все ответили, отличная работа" }
-        return "В этой папке пока нет чатов. Перенесите сюда чаты через «Изм.» или долгим нажатием."
+        return "В этой папке пока нет чатов. Перенесите сюда чаты долгим нажатием."
     }
 
     private var list: some View {
@@ -631,15 +635,16 @@ struct ChatRow: View {
                         if store.surveyOn, store.surveySent(conv.contactId) { SurveyBadge(compact: true) }
                         Spacer(minLength: 4)
                         if m?.isOut == true {
-                            DoubleCheck(size: 11).foregroundStyle(Pal.acc)
+                            ReadTicks(read: m.map { ChatView.isRead($0, conv) } ?? false, size: 11).foregroundStyle(Pal.acc)
                         }
-                        Text(Fmt.when(m?.date ?? contact?.first ?? Date())).font(Typo.body(15)).foregroundStyle(Pal.fg2)
+                        Text(Fmt.when(m?.date ?? contact?.first ?? Date())).font(Typo.body(14, conv.unread > 0 && !conv.isMuted ? .semibold : .regular))
+                            .foregroundStyle(conv.unread > 0 && !conv.isMuted ? Pal.acc : Pal.fg2)
                     }
                     HStack(alignment: .top, spacing: 8) {
                         previewLine(m)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if conv.unread > 0 {
-                            Text("\(conv.unread)").font(Typo.body(14, .semibold)).foregroundStyle(conv.isMuted ? .white : Pal.onAcc)
+                            Text("\(conv.unread)").font(Typo.body(14, .semibold)).monospacedDigit().contentTransition(.numericText()).foregroundStyle(conv.isMuted ? .white : Pal.onAcc)
                                 .padding(.horizontal, 6).frame(minWidth: 22, minHeight: 22)
                                 .background(Capsule().fill(conv.isMuted ? Pal.gray : Pal.acc))
                                 .transition(.scale)

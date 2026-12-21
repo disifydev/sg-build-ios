@@ -273,7 +273,9 @@ extension Store {
     func linkPreview(_ url: URL) async -> LinkPreview? {
         let key = url.absoluteString
         if let p = linkPreviews[key] { return p }
-        guard !fixture else { return nil }
+        if fixture {
+            return LinkPreview(url: key, title: "Подготовка к ЕГЭ", description: "Занятия в мини-группах и по одному, пробный урок бесплатно", image: "fixture:photo-1", site: url.host)
+        }
         guard let r = try? await API.get(LinkPreviewResponse.self, "/api/link-preview/", query: [URLQueryItem(name: "url", value: key)]),
               let p = r.preview else { return nil }
         linkPreviews[key] = p

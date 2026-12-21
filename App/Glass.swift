@@ -262,3 +262,61 @@ struct ToggleRow: View {
         .padding(.vertical, subtitle == nil ? 0 : 6)
     }
 }
+
+/// Шапка вкладки: крупный заголовок слева, стеклянные кнопки справа. Одинаковая у всех разделов, пустой полосы сверху нет.
+struct TabHeader<Trailing: View>: View {
+    let title: String
+    var subtitle: String? = nil
+    @ViewBuilder var trailing: () -> Trailing
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(Typo.display(30)).tracking(-0.5).foregroundStyle(Pal.fg)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .contentTransition(.numericText())
+                if let subtitle {
+                    Text(subtitle).font(Typo.body(14)).foregroundStyle(Pal.fg2).lineLimit(1)
+                        .contentTransition(.numericText())
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .frame(minHeight: 48)
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
+    }
+}
+
+extension TabHeader where Trailing == EmptyView {
+    init(title: String, subtitle: String? = nil) { self.init(title: title, subtitle: subtitle, trailing: { EmptyView() }) }
+}
+
+/// Вид круглой стеклянной кнопки — для меток меню.
+struct GlassIcon: View {
+    let system: String
+    var body: some View {
+        Image(systemName: system).font(.system(size: 18, weight: .medium)).foregroundStyle(Pal.fg)
+            .frame(width: 44, height: 44).contentShape(Circle())
+            .glass(.light, in: Circle(), interactive: true)
+    }
+}
+
+extension View {
+    /// Шапка закреплена сверху, лента мягко растворяется под ней.
+    func tabHeader<H: View>(@ViewBuilder _ header: () -> H) -> some View {
+        let h = header()
+        return safeAreaInset(edge: .top, spacing: 0) {
+            h.background {
+                Rectangle().fill(Pal.page)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.72), .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .ignoresSafeArea(edges: .top)
+            }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}

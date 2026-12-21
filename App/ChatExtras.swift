@@ -1,47 +1,93 @@
 import SwiftUI
 
 /// Превью первой ссылки в сообщении (/api/link-preview, кэш на час на сервере и в памяти приложения).
+/// С картинкой — крупная карточка сайта, без неё — компактная.
 struct LinkPreviewCard: View {
     @Environment(Store.self) private var store
     let url: URL
     let out: Bool
-    @State private var preview: LinkPreview?
+    @State private var loaded: LinkPreview?
 
     var body: some View {
+        let ink = out ? Pal.onBubOut : Pal.fg
+        // уже известное превью рисуется сразу: пузырь не прыгает при прокрутке
+        let preview = loaded ?? store.linkPreviews[url.absoluteString]
         Group {
-            if let p = preview, (p.title ?? "").isEmpty == false || (p.description ?? "").isEmpty == false {
+            if let p = preview, !(p.title ?? "").isEmpty || !(p.description ?? "").isEmpty {
                 Button { UIApplication.shared.open(url) } label: {
-                    HStack(alignment: .top, spacing: 8) {
-                        Rectangle().fill(out ? Pal.onBubOut.opacity(0.6) : Pal.acc).frame(width: 3).clipShape(Capsule())
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let img = p.image, !img.isEmpty {
+                            Color.clear.frame(width: 252, height: 132)
+                                .overlay { RemoteImage(raw: img, quiet: true) }
+                                .background(ink.opacity(0.06))
+                                .clipped()
+                        }
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(p.site ?? url.host ?? "").font(Typo.body(12, .semibold))
-                                .foregroundStyle(out ? Pal.onBubOut.opacity(0.85) : Pal.acc).lineLimit(1)
+                            HStack(spacing: 4) {
+                                Image(systemName: "link").font(.system(size: 10, weight: .bold))
+                                Text(p.site ?? url.host ?? "").font(Typo.body(12, .semibold)).lineLimit(1)
+                            }
+                            .foregroundStyle(Pal.acc)
                             if let t = p.title, !t.isEmpty {
-                                Text(t).font(Typo.body(13.5, .semibold)).foregroundStyle(out ? Pal.onBubOut : Pal.fg).lineLimit(2).multilineTextAlignment(.leading)
+                                Text(t).font(Typo.body(14.5, .semibold)).foregroundStyle(ink).lineLimit(2).multilineTextAlignment(.leading)
                             }
                             if let d = p.description, !d.isEmpty {
-                                Text(d).font(Typo.body(12.5)).foregroundStyle((out ? Pal.onBubOut : Pal.fg).opacity(0.7)).lineLimit(2).multilineTextAlignment(.leading)
+                                Text(d).font(Typo.body(13)).foregroundStyle(ink.opacity(0.65)).lineLimit(2).multilineTextAlignment(.leading)
                             }
                         }
-                        Spacer(minLength: 0)
-                        if let img = p.image, !img.isEmpty {
-                            RemoteImage(raw: img, quiet: true)
-                                .frame(width: 46, height: 46)
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        }
+                        .padding(.horizontal, 11).padding(.vertical, 9)
+                        .frame(width: 252, alignment: .leading)
                     }
-                    .padding(.horizontal, 8).padding(.vertical, 6)
-                    .frame(maxWidth: 260, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill((out ? Pal.onBubOut : Pal.fg).opacity(0.08)))
+                    .background(ink.opacity(0.07))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
+                .accessibilityLabel("Открыть сайт: " + (p.title ?? url.absoluteString))
                 .transition(.opacity)
             }
         }
         .task(id: url) {
+            guard store.linkPreviews[url.absoluteString] == nil else { return }
             let p = await store.linkPreview(url)
-            withAnimation(.easeOut(duration: 0.2)) { preview = p }
+            withAnimation(.easeOut(duration: 0.2)) { loaded = p }
+        }
+    }
+}
+
+/// Над полем ввода: как будет выглядеть ссылка, которую сейчас набирают.
+struct DraftLinkBar: View {
+    @Environment(Store.self) private var store
+    let url: URL
+    let onHide: () -> Void
+    @State private var preview: LinkPreview?
+    @State private var busy = true
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Pal.acc.opacity(0.12))
+                if let img = preview?.image, !img.isEmpty { RemoteImage(raw: img, quiet: true) }
+                else if busy { ProgressView().controlSize(.small) }
+                else { Image(systemName: "link").font(.system(size: 15, weight: .semibold)).foregroundStyle(Pal.acc) }
+            }
+            .frame(width: 40, height: 40)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(preview?.title ?? url.host ?? "Ссылка").font(Typo.body(14, .semibold)).foregroundStyle(Pal.fg).lineLimit(1)
+                Text(preview?.description ?? url.absoluteString).font(Typo.body(12.5)).foregroundStyle(Pal.fg2).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Button(action: onHide) {
+                Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Pal.fg).frame(width: 36, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Скрыть превью")
+        }
+        .padding(.leading, 8).padding(.trailing, 6).frame(height: 56)
+        .glassRect(20, .light)
+        .task {
+            let p = await store.linkPreview(url)
+            withAnimation(Springs.ios) { preview = p; busy = false }
         }
     }
 }
@@ -181,6 +227,19 @@ enum ChatLinks {
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue | NSTextCheckingResult.CheckingType.phoneNumber.rawValue)
     private static var cache: [String: AttributedString] = [:]
 
+    private static var firsts: [String: URL?] = [:]
+
+    /// Первая ссылка на сайт — для превью.
+    static func first(_ s: String) -> URL? {
+        guard s.contains(".") else { return nil }
+        if let hit = firsts[s] { return hit }
+        let u = detector?.matches(in: s, range: NSRange(s.startIndex..., in: s)).lazy.compactMap(\.url)
+            .first { ["http", "https"].contains($0.scheme?.lowercased() ?? "") }
+        if firsts.count > 1500 { firsts.removeAll(keepingCapacity: true) }
+        firsts[s] = .some(u)
+        return u
+    }
+
     static func text(_ s: String) -> AttributedString {
         if let hit = cache[s] { return hit }
         var out = AttributedString(s)
@@ -295,6 +354,82 @@ extension View {
         } else {
             // iOS 17: место прокрутки не узнать, лента ведёт себя как раньше — всегда у последнего сообщения
             self
+        }
+    }
+}
+
+// MARK: - смахнуть и ответить
+
+extension View {
+    /// Пузырь едет за пальцем влево, за порогом — щелчок, отпустили — ответ. Вертикальная прокрутка не задевается.
+    @ViewBuilder func replySwipe(enabled: Bool, offset: Binding<CGFloat>, onReply: @escaping () -> Void) -> some View {
+        if #available(iOS 18.0, *) {
+            gesture(ReplyPan(enabled: enabled, offset: offset, onReply: onReply))
+        } else {
+            simultaneousGesture(DragGesture(minimumDistance: 24)
+                .onChanged { v in
+                    let dx = v.translation.width
+                    guard dx < 0, abs(dx) > abs(v.translation.height) * 2 else { return }
+                    ReplySwipe.move(offset, dx + 24)
+                }
+                .onEnded { _ in ReplySwipe.end(offset, reply: true, onReply) }, including: enabled ? .all : .subviews)
+        }
+    }
+}
+
+@MainActor
+enum ReplySwipe {
+    static let line: CGFloat = -50
+    static func move(_ offset: Binding<CGFloat>, _ dx: CGFloat) {
+        let x = min(0, dx)
+        let was = offset.wrappedValue <= line
+        // дальше порога тянется туго, как резинка
+        let next = x < -64 ? -64 + (x + 64) * 0.22 : x
+        offset.wrappedValue = next
+        if was != (next <= line) { haptic(was ? .light : .medium) }
+    }
+    static func end(_ offset: Binding<CGFloat>, reply: Bool, _ onReply: () -> Void) {
+        if reply && offset.wrappedValue <= line { onReply() }
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.74)) { offset.wrappedValue = 0 }
+    }
+}
+
+/// Системный распознаватель: начинается только при движении влево и спорит с прокруткой по правилам UIKit,
+/// поэтому лента не дёргается, а прерванный жест всегда возвращает пузырь на место.
+@available(iOS 18.0, *)
+struct ReplyPan: UIGestureRecognizerRepresentable {
+    let enabled: Bool
+    let offset: Binding<CGFloat>
+    let onReply: () -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let p = g as? UIPanGestureRecognizer else { return false }
+            let v = p.velocity(in: p.view)
+            return v.x < 0 && abs(v.x) > abs(v.y) * 1.4
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let p = UIPanGestureRecognizer()
+        p.maximumNumberOfTouches = 1
+        p.delegate = context.coordinator
+        p.isEnabled = enabled
+        return p
+    }
+
+    func updateUIGestureRecognizer(_ p: UIPanGestureRecognizer, context: Context) {
+        if p.isEnabled != enabled { p.isEnabled = enabled }
+    }
+
+    func handleUIGestureRecognizerAction(_ p: UIPanGestureRecognizer, context: Context) {
+        switch p.state {
+        case .changed: ReplySwipe.move(offset, p.translation(in: p.view?.window).x)
+        case .ended: ReplySwipe.end(offset, reply: true, onReply)
+        case .cancelled, .failed: ReplySwipe.end(offset, reply: false, onReply)
+        default: break
         }
     }
 }

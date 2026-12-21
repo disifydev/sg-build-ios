@@ -111,8 +111,7 @@ struct ProfileView: View {
         .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-bottom") ? .bottom : .top)
         .refreshable { await store.loadState(force: true); await store.loadAccount() }
         .screenBackground(store.wall)
-        .navigationTitle("Ещё")
-        .navigationBarTitleDisplayMode(.large)
+        .tabHeader { TabHeader(title: "Ещё") }
         .confirmationDialog("Выйти из кабинета на этом телефоне?", isPresented: $confirmLogout, titleVisibility: .visible) {
             Button("Выйти", role: .destructive) { Task { await store.logout() } }
             Button("Отмена", role: .cancel) {}

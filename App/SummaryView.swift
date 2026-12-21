@@ -5,11 +5,14 @@ import SwiftUI
 struct SummaryView: View {
     @Environment(Store.self) private var store
     @State private var period = "today"
+    /// расчёт идёт в фоне и только когда данные поменялись: прокрутка и анимации его не ждут
+    @State private var stats = Stats()
+    @State private var ready = false
 
-    private struct NetShare: Identifiable { let net: String; let n: Int; var id: String { net } }
+    private struct NetShare: Identifiable, Equatable { let net: String; let n: Int; var id: String { net } }
     private struct Todo: Identifiable { let id: String; let contactId: String; let text: String }
 
-    private struct Stats {
+    private struct Stats: Equatable {
         var leads = 0
         var leadsPrev = 0
         var waiting: [Conversation] = []
@@ -23,9 +26,13 @@ struct SummaryView: View {
         var nets: [NetShare] = []
         var msgs = 0
         var peak: Int?
+        /// выручка по дням для графика: 7 последних дней, неделя или месяц
+        var income: [Double] = []
     }
 
-    private var span: (Date, Date) {
+    private struct Key: Equatable { let state: AppState; let period: String }
+
+    nonisolated private static func span(_ period: String) -> (Date, Date) {
         let cal = Calendar.current
         let now = Date()
         let today = cal.startOfDay(for: now)
@@ -38,9 +45,9 @@ struct SummaryView: View {
         }
     }
 
-    private var prevSpan: (Date, Date) {
+    nonisolated private static func prevSpan(_ period: String) -> (Date, Date) {
         let cal = Calendar.current
-        let (a, _) = span
+        let (a, _) = span(period)
         switch period {
         case "week": return (cal.date(byAdding: .day, value: -7, to: a) ?? a, a)
         case "month": return (cal.date(byAdding: .month, value: -1, to: a) ?? a, a)
@@ -48,13 +55,13 @@ struct SummaryView: View {
         }
     }
 
-    private func inRange(_ d: Date, _ r: (Date, Date)) -> Bool { d >= r.0 && d < r.1.addingTimeInterval(1) }
+    nonisolated private static func inRange(_ d: Date, _ r: (Date, Date)) -> Bool { d >= r.0 && d < r.1.addingTimeInterval(1) }
 
     /// Среднее время ответа: от входящего до нашего следующего сообщения.
-    private func avgReply(_ r: (Date, Date)) -> TimeInterval? {
+    nonisolated private static func avgReply(_ s: AppState, _ r: (Date, Date)) -> TimeInterval? {
         var sum: TimeInterval = 0
         var n = 0
-        for c in store.state.conversations {
+        for c in s.conversations {
             var pendingIn: Date?
             for m in c.messages {
                 if !m.isOut {
@@ -68,9 +75,8 @@ struct SummaryView: View {
         return n > 0 ? sum / Double(n) : nil
     }
 
-    private func compute() -> Stats {
-        let s = store.state
-        let r = span, p = prevSpan
+    nonisolated private static func compute(_ s: AppState, _ period: String) -> Stats {
+        let r = span(period), p = prevSpan(period)
         var st = Stats()
         st.leads = s.contacts.filter { inRange($0.first, r) }.count
         st.leadsPrev = s.contacts.filter { inRange($0.first, p) }.count
@@ -80,8 +86,17 @@ struct SummaryView: View {
         st.waitingLong = st.waiting.filter { ($0.last?.date ?? Date()) < Date().addingTimeInterval(-3600) }.count
         st.revenue = s.deals.filter { $0.status == "paid" && inRange($0.day, r) }.reduce(0) { $0 + $1.amount }
         st.revenuePrev = s.deals.filter { $0.status == "paid" && inRange($0.day, p) }.reduce(0) { $0 + $1.amount }
-        st.avgReply = avgReply(r)
-        st.avgReplyPrev = avgReply(p)
+        st.avgReply = avgReply(s, r)
+        st.avgReplyPrev = avgReply(s, p)
+        let chartCal = Calendar.current
+        let today = chartCal.startOfDay(for: Date())
+        let from = period == "today" ? (chartCal.date(byAdding: .day, value: -6, to: today) ?? today) : r.0
+        let days = max(1, (chartCal.dateComponents([.day], from: from, to: today).day ?? 0) + 1)
+        var income = Array(repeating: 0.0, count: days)
+        for d in s.deals where d.status == "paid" && d.day >= from {
+            if let i = chartCal.dateComponents([.day], from: from, to: chartCal.startOfDay(for: d.day)).day, income.indices.contains(i) { income[i] += d.amount }
+        }
+        st.income = income
         let paidContacts = Set(s.deals.filter { $0.status == "paid" && inRange($0.day, r) }.map(\.contactId))
         let newIds = Set(s.contacts.filter { inRange($0.first, r) }.map(\.id))
         st.conversion = newIds.isEmpty ? 0 : Int((Double(newIds.intersection(paidContacts).count) / Double(newIds.count) * 100).rounded())
@@ -139,12 +154,12 @@ struct SummaryView: View {
     }
 
     var body: some View {
-        let st = compute()
+        let st = stats
         let cur = store.state.workspace?.currency
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 GlassSegment(items: [("today", "Сегодня"), ("week", "Неделя"), ("month", "Месяц")], selection: $period)
-                    .padding(.top, 8)
+                    .padding(.top, 4)
                     .accessibilityIdentifier("summary-period")
                 if !store.findings.isEmpty {
                     VStack(spacing: 8) {
@@ -153,11 +168,15 @@ struct SummaryView: View {
                     .padding(.top, 16)
                     .animation(.spring(response: 0.35, dampingFraction: 0.85), value: store.findings.count)
                 }
-                tiles(st, cur).padding(.top, 16)
+                VStack(spacing: 12) {
+                    hero(st, cur)
+                    waitCard(st)
+                    tiles(st)
+                }
+                .padding(.top, 16)
                 if period == "today" {
                     meetings
                     writeToday
-                    waiting(st)
                 } else {
                     chartCard(st)
                 }
@@ -166,11 +185,18 @@ struct SummaryView: View {
             }
             .padding(.horizontal, 16)
             .animation(.spring(response: 0.4, dampingFraction: 0.85), value: period)
+            .animation(.spring(response: 0.45, dampingFraction: 0.86), value: stats)
         }
         .refreshable { await store.loadState(force: true); await store.loadLessons() }
         .screenBackground(store.wall)
-        .navigationTitle("Сводка")
-        .navigationBarTitleDisplayMode(.large)
+        .tabHeader { TabHeader(title: greeting, subtitle: todayLine) }
+        .task(id: Key(state: store.state, period: period)) {
+            let s = store.state, p = period
+            let next = await Task.detached(priority: .userInitiated) { Self.compute(s, p) }.value
+            guard !Task.isCancelled else { return }
+            stats = next
+            ready = true
+        }
         .task { if store.lessons.isEmpty { await store.loadLessons() } }
         .onAppear {
             #if DEBUG
@@ -182,41 +208,178 @@ struct SummaryView: View {
 
     // MARK: плитки
 
-    private func tiles(_ st: Stats, _ cur: String?) -> some View {
+    private var greeting: String {
+        switch Calendar.current.component(.hour, from: Date()) {
+        case 5..<12: return "Доброе утро"
+        case 12..<18: return "Добрый день"
+        case 18..<23: return "Добрый вечер"
+        default: return "Доброй ночи"
+        }
+    }
+
+    private var todayLine: String {
+        let names = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"]
+        let d = Date()
+        return names[Calendar.current.component(.weekday, from: d) - 1] + ", " + Fmt.dayLong(d)
+    }
+
+    /// Главная карточка: выручка крупно и столбики по дням.
+    private func hero(_ st: Stats, _ cur: String?) -> some View {
+        let title = period == "today" ? "Выручка сегодня" : (period == "week" ? "Выручка за неделю" : "Выручка за месяц")
+        let mx = max(1, st.income.max() ?? 1)
+        return Button { haptic(); store.tab = .payments } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(title).font(Typo.body(15, .medium)).opacity(0.8)
+                    Spacer()
+                    Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .semibold)).opacity(0.6)
+                }
+                Text(Fmt.money(st.revenue, currency: cur)).font(.system(size: 40, weight: .bold, design: .rounded)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.5)
+                    .contentTransition(.numericText(value: st.revenue))
+                    .padding(.top, 4)
+                if let d = delta(st.revenue, st.revenuePrev) {
+                    Text(d + " " + prevName).font(Typo.body(13, .semibold))
+                        .padding(.horizontal, 10).frame(height: 24)
+                        .background(Capsule().fill(Pal.onAcc.opacity(0.16)))
+                        .padding(.top, 6)
+                }
+                HStack(alignment: .bottom, spacing: st.income.count > 12 ? 3 : 8) {
+                    ForEach(Array(st.income.enumerated()), id: \.offset) { i, v in
+                        Capsule()
+                            .fill(Pal.onAcc.opacity(i == st.income.count - 1 ? 0.95 : 0.3))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: max(6, 54 * CGFloat(v / mx)))
+                    }
+                }
+                .frame(height: 54, alignment: .bottom)
+                .padding(.top, 16)
+                .accessibilityHidden(true)
+            }
+            .foregroundStyle(Pal.onAcc)
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(LinearGradient(colors: [dyn(0x1D6A6F, 0xA8E3DA), dyn(0x103F44, 0x74BDB3)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        }
+        .buttonStyle(PressStyle())
+    }
+
+    /// Кто ждёт ответа: лица, сколько их и самое давнее ожидание. Нажатие открывает первого в очереди.
+    private func waitCard(_ st: Stats) -> some View {
+        // первым — тот, кто ждёт дольше всех
+        let queue = Array(st.waiting.reversed())
+        return VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                if queue.isEmpty {
+                    Image(systemName: ready ? "checkmark" : "bubble.left").font(.system(size: 18, weight: .bold)).foregroundStyle(Pal.green)
+                        .frame(width: 44, height: 44).background(Circle().fill(Pal.green.opacity(0.14)))
+                } else {
+                    Text("\(queue.count)").font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(Pal.fg)
+                        .contentTransition(.numericText())
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(queue.isEmpty ? (ready ? "Всем ответили" : "Считаю…") : ruForm(queue.count, "ждёт ответа", "ждут ответа", "ждут ответа"))
+                        .font(Typo.body(17, .semibold)).foregroundStyle(Pal.fg)
+                    if !queue.isEmpty {
+                        Text(st.waitingLong > 0 ? "\(st.waitingLong) дольше часа" : "все написали недавно").font(Typo.body(14))
+                            .foregroundStyle(st.waitingLong > 0 ? Pal.red : Pal.fg2)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+            ForEach(queue.prefix(3)) { conv in
+                let c = store.contact(conv.contactId)
+                Rectangle().fill(Pal.line).frame(height: 0.5).padding(.leading, 74)
+                Button { haptic(); store.tab = .chats; store.chatsPath = [.chat(conv.id)] } label: {
+                    HStack(spacing: 14) {
+                        Avatar(name: store.name(c), hue: c?.displayHue ?? 200, url: c?.avatar, size: 44)
+                            .overlay(alignment: .bottomTrailing) { NetBadge(net: conv.network).scaleEffect(0.8).offset(x: 3, y: 3) }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(store.name(c)).font(Typo.body(16, .semibold)).foregroundStyle(Pal.fg).lineLimit(1)
+                            Text(conv.last?.preview ?? "").font(Typo.body(14)).foregroundStyle(Pal.fg2).lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Text(Fmt.duration(Date().timeIntervalSince(conv.last?.date ?? Date()))).font(Typo.body(13, .medium)).foregroundStyle(Pal.fg2)
+                        Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 13)).foregroundStyle(Pal.acc)
+                            .frame(width: 34, height: 34).background(Circle().fill(Pal.acc.opacity(0.12)))
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 9)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(RowPressStyle())
+            }
+            if queue.count > 3 {
+                Rectangle().fill(Pal.line).frame(height: 0.5)
+                Button { haptic(); store.chatsPath = []; store.chatFolder = "waiting"; store.tab = .chats } label: {
+                    Text("Показать всех").font(Typo.body(15, .semibold)).foregroundStyle(Pal.acc)
+                        .frame(maxWidth: .infinity).frame(height: 46).contentShape(Rectangle())
+                }
+                .buttonStyle(RowPressStyle())
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .card(28)
+    }
+
+    private func ruForm(_ n: Int, _ one: String, _ few: String, _ many: String) -> String {
+        let a = n % 10, b = n % 100
+        if a == 1 && b != 11 { return one }
+        return (2...4).contains(a) && !(12...14).contains(b) ? few : many
+    }
+
+    private func tiles(_ st: Stats) -> some View {
         let leadDiff = st.leads - st.leadsPrev
         let leadNote: String? = period == "today"
             ? (leadDiff == 0 ? "как вчера" : (leadDiff > 0 ? "+\(leadDiff) " : "−\(-leadDiff) ") + prevName)
             : delta(Double(st.leads), Double(st.leadsPrev))
-        let revNote: String? = delta(st.revenue, st.revenuePrev).map { $0 + " " + prevName }
         var replyNote: String?
         var replyGood = true
         if let a = st.avgReply, let b = st.avgReplyPrev, abs(a - b) >= 60 {
             replyGood = a < b
             replyNote = (a < b ? "быстрее на " : "медленнее на ") + Fmt.duration(abs(a - b))
         }
-        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 16) {
-            Tile(label: "Новые обращения", value: "\(st.leads)", note: leadNote, noteColor: leadDiff >= 0 ? Pal.green : Pal.red)
-            Tile(label: "Ждут ответа", value: "\(st.waiting.count)",
-                 note: st.waitingLong > 0 ? "\(st.waitingLong) дольше часа" : (st.waiting.isEmpty ? "всем ответили" : "все свежие"),
-                 noteColor: st.waitingLong > 0 ? Pal.red : Pal.green)
-            Tile(label: "Выручка", value: Fmt.money(st.revenue, currency: cur), note: revNote, filled: true)
+        return HStack(spacing: 12) {
+            stat("person.badge.plus", "Новые обращения", "\(st.leads)", leadNote, leadDiff > 0 ? Pal.green : Pal.fg2)
             if period == "today" {
-                Tile(label: "Ответ в среднем", value: st.avgReply.map { Fmt.duration($0) } ?? "—", note: replyNote, noteColor: replyGood ? Pal.green : Pal.red)
+                stat("timer", "Ответ в среднем", st.avgReply.map { Fmt.duration($0) } ?? "—", replyNote, replyGood ? Pal.green : Pal.red)
             } else {
-                Tile(label: "Конверсия в оплату", value: "\(st.conversion)%", note: st.leads > 0 ? "из \(st.leads) новых" : nil)
+                stat("chart.line.uptrend.xyaxis", "Конверсия", "\(st.conversion)%", st.leads > 0 ? "из \(st.leads) новых" : nil, Pal.fg2)
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func stat(_ icon: String, _ label: String, _ value: String, _ note: String?, _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Image(systemName: icon).font(.system(size: 15, weight: .semibold)).foregroundStyle(Pal.acc)
+                .frame(width: 34, height: 34).background(Circle().fill(Pal.acc.opacity(0.12)))
+            Text(value).font(.system(size: 28, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(Pal.fg)
+                .lineLimit(1).minimumScaleFactor(0.6).contentTransition(.numericText())
+                .padding(.top, 12)
+            Text(label).font(Typo.body(14)).foregroundStyle(Pal.fg2).lineLimit(1).minimumScaleFactor(0.8)
+            Text(note ?? " ").font(Typo.body(13, .medium)).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.8).padding(.top, 4)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .card(28)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: встречи сегодня
 
     @ViewBuilder private var meetings: some View {
-        let list = store.lessons(on: Date())
-        Cap("Встречи сегодня")
+        let all = store.lessons(on: Date())
+        let list = all.filter { $0.end >= Date() }
+        Cap("Встречи сегодня" + (all.count > list.count && !list.isEmpty ? " · прошло \(all.count - list.count)" : ""))
         VStack(spacing: 0) {
             if list.isEmpty {
                 GroupRow(first: true) {
-                    Text("Сегодня встреч нет").foregroundStyle(Pal.fg2)
+                    Text(all.isEmpty ? "Сегодня встреч нет" : "На сегодня встречи закончились").foregroundStyle(Pal.fg2)
                     Spacer()
                 }
             }
@@ -283,40 +446,6 @@ struct SummaryView: View {
                         .buttonStyle(PressStyle())
                     }
                     .padding(.vertical, 4)
-                }
-            }
-            .card()
-        }
-    }
-
-    // MARK: ждут ответа
-
-    @ViewBuilder private func waiting(_ st: Stats) -> some View {
-        if !st.waiting.isEmpty {
-            Cap("Ждут ответа")
-            VStack(spacing: 0) {
-                ForEach(Array(st.waiting.prefix(5).enumerated()), id: \.element.id) { i, conv in
-                    let c = store.contact(conv.contactId)
-                    Button { store.tab = .chats; store.chatsPath = [.chat(conv.id)] } label: {
-                        GroupRow(first: i == 0, sep: 74) {
-                            ZStack(alignment: .bottomTrailing) {
-                                Avatar(name: store.name(c), hue: c?.displayHue ?? 200, url: c?.avatar, size: 44)
-                                NetBadge(net: conv.network).scaleEffect(0.8).offset(x: 3, y: 3)
-                            }
-                            VStack(alignment: .leading, spacing: 1) {
-                                HStack {
-                                    Text(store.name(c)).font(Typo.body(17, .semibold)).foregroundStyle(Pal.fg).lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    Text(Fmt.when(conv.last?.date ?? Date())).font(Typo.body(14)).foregroundStyle(Pal.fg2)
-                                }
-                                Text(conv.last?.preview ?? "").font(Typo.body(15)).foregroundStyle(Pal.fg2).lineLimit(1)
-                            }
-                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.fg3)
-                        }
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(RowPressStyle())
                 }
             }
             .card()
