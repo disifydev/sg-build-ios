@@ -45,21 +45,24 @@ private struct EyeCanvas: View, Animatable {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 60, paused: still)) { ctx in
-            let t = still ? 0 : ctx.date.timeIntervalSince(Self.start)
+            let t: Double = still ? 0 : ctx.date.timeIntervalSince(Self.start)
             let free = still ? CGPoint(x: -0.42, y: -0.28) : Self.wander(t)
             let x = free.x + (aim.x - free.x) * aimed, y = free.y + (aim.y - free.y) * aimed
-            let open = lid * (still ? 1 : Self.blink(t))
-            let bob = still ? 0 : sin(t * 1.5) * size * 0.018
+            let open: CGFloat = lid * CGFloat(still ? 1 : Self.blink(t))
+            let wave: Double = still ? 0 : sin(t * 1.5)
+            let bob: CGFloat = CGFloat(wave) * size * 0.018
+            let glow: Double = 0.22 - wave * 0.036
+            let pupil: Double = still ? 0.30 : 0.30 + sin(t * 0.9) * 0.025
             ZStack {
                 if shadow {
-                    Ellipse().fill(Color(hex: 0x3A2466).opacity(0.22 - bob / size * 2))
+                    Ellipse().fill(Color(hex: 0x3A2466).opacity(glow))
                         .frame(width: size * 0.5, height: size * 0.07)
                         .blur(radius: size * 0.035)
                         .offset(y: size * 0.43)
                 }
                 Rectangle().fill(.white)
                     .colorEffect(ShaderLibrary.sguardoEye(.float2(size, size), .float(t), .float2(x, -y), .float(open),
-                                                          .float(0.30 + (still ? 0 : sin(t * 0.9) * 0.025)), .float(ring), .float(scale)))
+                                                          .float(pupil), .float(ring), .float(scale)))
                     .frame(width: size, height: size)
                     .offset(y: bob)
             }
@@ -67,7 +70,7 @@ private struct EyeCanvas: View, Animatable {
         }
     }
 
-    private static func rnd(_ n: Double) -> Double { let v = sin(n * 12.9898 + 4.1) * 43758.5453; return v - v.rounded(.down) }
+    private static func rnd(_ n: Double) -> Double { let v: Double = sin(n * 12.9898 + 4.1) * 43758.5453; return v - v.rounded(.down) }
 
     /// Взгляд скачками, как у живого глаза: быстро перевёл и замер, рассматривает.
     private static func wander(_ t: Double) -> CGPoint {
