@@ -170,7 +170,7 @@ enum Fixture {
                 s.chatSelecting = true
                 s.chatSelected = ["v1", "v4"]
                 s.chatBatchFolderSheet = true
-            case "chat-tg", "chat-new", "chat-sending", "chat-up", "chat-link", "chat-menu", "chat-draft", "chat-sched", "chat-scheduled", "chat-pin", "chat-reply", "chat-voice", "chat-preview", "viewer", "note", "note-rec", "note-lock", "chat-voice-rec": s.chatsPath = [.chat("v0")]
+            case "chat-tg", "chat-new", "chat-sending", "chat-up", "chat-link", "chat-menu", "chat-notemode", "chat-draft", "chat-sched", "chat-scheduled", "chat-pin", "chat-reply", "chat-voice", "chat-preview", "viewer", "note", "note-rec", "note-lock", "chat-voice-rec": s.chatsPath = [.chat("v0")]
             case "client": s.chatsPath = [.client("c5")]
             case "client-materials": s.chatsPath = [.client("c0")]
             case "folders": s.tab = .profile; s.profilePath = [.folders]

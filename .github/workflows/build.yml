@@ -265,6 +265,9 @@ jobs:
       - name: Снимок 58-chat-menu (меню сообщения)
         timeout-minutes: 2
         run: bash tools/shot.sh 58-chat-menu -fixture -screen chat-menu
+      - name: Снимок 61-chat-notemode (кружок вместо микрофона)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 61-chat-notemode -fixture -screen chat-notemode
       - name: Снимок 59-summary-month (сводка за месяц)
         timeout-minutes: 2
         run: bash tools/shot.sh 59-summary-month -fixture -screen summary -period month

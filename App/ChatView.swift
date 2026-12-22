@@ -127,16 +127,16 @@ struct ChatView: View {
     @State private var noteFinish: NoteFinish?
     @State private var pressing = false
     @State private var pressSendMode = false
-    /// микрофон нажали коротко: запись продолжается без удержания
-    @State private var tapLock = false
     @State private var holdTask: Task<Void, Never>?
     /// когда нажали микрофон: короче `tapLimit` — это тап (переключить голосовое/кружок), а не запись
     @State private var pressAt: Date?
     /// запись уже идёт с касания, но показываем её, только когда палец держат дольше тапа: короткий тап
-    /// включает запись без рук, без вспышки интерфейса удержания
+    /// меняет голосовое на кружок без вспышки интерфейса записи
     @State private var holdShown = false
     private let tapLimit: TimeInterval = 0.35
     @State private var noMic = false
+    /// подсказка над микрофоном после короткого нажатия
+    @State private var modeTip: String?
     /// «вспышка» фронтальной камеры кружка: белый экран и полная яркость
     @State private var noteFlash = false
     @State private var savedBrightness: CGFloat?
@@ -1179,7 +1179,7 @@ struct ChatView: View {
             HStack(alignment: .bottom, spacing: 2) {
                 Group {
                     switch recPhase {
-                    case .idle: textField(conv, hasText: hasText, canNote: canNote)
+                    case .idle: textField(conv, hasText: hasText)
                     case .recording: recordingBar
                     case .locked: lockedBar
                     case .preview: previewBar
@@ -1196,17 +1196,22 @@ struct ChatView: View {
             if recPhase == .recording {
                 lockHint.offset(x: -6, y: -74)
             }
+            if let tip = modeTip, recPhase == .idle {
+                Text(tip).font(Typo.chat(13, .medium)).foregroundStyle(CPal.text).lineLimit(1).fixedSize()
+                    .padding(.horizontal, 14).frame(height: 34)
+                    .glassCapsule(.light)
+                    .offset(y: -64)
+                    .transition(.scale(scale: 0.8, anchor: .bottomTrailing).combined(with: .opacity))
+                    .allowsHitTesting(false)
+            }
         }
     }
 
     /// Меню «+» раскрывается прямо над полем, клавиатура остаётся на месте.
-    private func plusMenu(canNote: Bool) -> some View {
+    private var plusMenu: some View {
         Menu {
-            Button { inputFocused = false; sheet = .attach } label: { Label("Камера, фото и видео", icon: "photo.on.rectangle") }
+            Button { inputFocused = false; sheet = .attach } label: { Label("Медиа", icon: "photo.on.rectangle") }
             Button { inputFocused = false; showFiles = true } label: { Label("Файл", icon: "doc") }
-            if canNote {
-                Button { recordNoteHandsFree() } label: { Label("Кружок", icon: "video.circle") }
-            }
             Divider()
             Button { inputFocused = false; sheet = .invoice } label: { Label("Счёт", icon: "rublesign.circle") }
             Button { inputFocused = false; sheet = .paid } label: { Label("Записать оплату", icon: "checkmark.circle") }
@@ -1230,9 +1235,9 @@ struct ChatView: View {
         }
     }
 
-    private func textField(_ conv: Conversation, hasText: Bool, canNote: Bool) -> some View {
+    private func textField(_ conv: Conversation, hasText: Bool) -> some View {
         HStack(alignment: .bottom, spacing: 2) {
-            plusMenu(canNote: canNote)
+            plusMenu
             TextField("", text: $draft, prompt: Text("Сообщение").foregroundColor(Pal.fg2), axis: .vertical)
                 .lineLimit(1...6)
                 .font(Typo.body(17))
@@ -1390,7 +1395,7 @@ struct ChatView: View {
         let phase: VoiceRecorder.Phase = recPhase
         let recording: Bool = phase == .recording
         let sendMode: Bool = hasText || phase == .locked || phase == .preview
-        let icon: String = sendMode ? (editing != nil && hasText ? "checkmark" : "arrow.up") : "mic.fill"
+        let icon: String = sendMode ? (editing != nil && hasText ? "checkmark" : "arrow.up") : (videoMode && canNote ? "video.fill" : "mic.fill")
         let filled: Bool = sendMode || recording
         let recIcon: String = notePhase == .recording ? "video.fill" : "mic.fill"
         return ZStack {
@@ -1421,14 +1426,16 @@ struct ChatView: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: sendMode)
         .animation(.spring(response: 0.25, dampingFraction: 0.75), value: phase)
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: videoMode)
-        .accessibilityLabel(sendMode ? "Отправить" : "Записать голосовое: нажмите или удерживайте")
+        .accessibilityLabel(sendMode ? "Отправить" : (videoMode && canNote ? "Записать кружок" : "Записать голосовое"))
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { tapSend(conv, sendMode: sendMode, hasText: hasText) }
+        .accessibilityAction { tapSend(conv, sendMode: sendMode, hasText: hasText, note: videoMode && canNote) }
+        .accessibilityAction(named: "Сменить голосовое и кружок") { if canNote && !sendMode { videoMode.toggle() } }
     }
 
-    private func tapSend(_ conv: Conversation, sendMode: Bool, hasText: Bool) {
+    private func tapSend(_ conv: Conversation, sendMode: Bool, hasText: Bool, note: Bool = false) {
         guard sendMode else {
             // VoiceOver: запись без удержания
+            if note { recordNoteHandsFree(); return }
             Task { @MainActor in if await recorder.start() { recorder.lock() } else { noMic = true } }
             return
         }
@@ -1447,7 +1454,7 @@ struct ChatView: View {
     /// Один жест на кнопке: в режиме «отправить» — нажатие, иначе удержание (запись) или короткое нажатие (смена режима).
     /// Маску жеста не переключаем: сброс жеста посреди удержания оставил бы кнопку «нажатой».
     private func holdGesture(_ conv: Conversation, canNote: Bool, sendMode: Bool, hasText: Bool) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .local)
+        DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { v in
                 if !pressing {
                     pressing = true
@@ -1510,19 +1517,23 @@ struct ChatView: View {
         holdTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(tapLimit * 1_000_000_000))
             guard !Task.isCancelled, pressing else { return }
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) { holdShown = true }
+            // клавиатуру прячем только при записи: короткое нажатие её не трогает
+            inputFocused = false
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) { holdShown = true; modeTip = nil }
             haptic(.medium)
         }
-        tapLock = false
-        inputFocused = false
+        if videoMode && canNote {
+            startNote()
+            return
+        }
         Task { @MainActor in
             let ok = await recorder.start()
             if !ok {
                 if AVAudioApplication.shared.recordPermission == .denied { noMic = true }
                 else { store.show("Не удалось включить микрофон, попробуй ещё раз", ok: false) }
-            } else if !pressing, recorder.phase == .recording {
-                // коротко нажали — пишем без удержания; держали и отпустили, пока система спрашивала доступ, — не начинаем
-                if tapLock { recorder.lock() } else { recorder.cancel() }
+            } else if !pressing || notePhase != .idle, recorder.phase == .recording {
+                // отпустили раньше, чем включился микрофон, или уже пишем кружок — запись не начинаем
+                recorder.cancel()
             }
         }
     }
@@ -1535,9 +1546,15 @@ struct ChatView: View {
         holdTask = nil
         holdShown = false
         if quick {
-            // короткое нажатие: запись идёт без удержания — пауза, корзина и отправка в самом поле
-            tapLock = true
-            if recorder.phase == .recording { recorder.lock() }
+            // короткое нажатие: в Telegram меняет голосовое на кружок и обратно, в других сетях — подсказка
+            if notePhase == .recording { stopNote(.discard) } else { recorder.cancel() }
+            haptic()
+            if canNote {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { videoMode.toggle() }
+                showModeTip(videoMode ? "Видео — удерживайте. Звук — нажмите" : "Звук — удерживайте. Видео — нажмите")
+            } else {
+                showModeTip("Удерживайте, чтобы записать голосовое")
+            }
             return
         }
         if notePhase == .recording {
@@ -1550,6 +1567,12 @@ struct ChatView: View {
     /// Вниз после отправки или нового сообщения: сразу и ещё раз, когда пузырь встал на место (вставка анимируется).
     private func toBottom(_ proxy: ScrollViewProxy) {
         DispatchQueue.main.async { withAnimation(Springs.ios) { proxy.scrollTo("bottom", anchor: .bottom) } }
+    }
+
+    private func showModeTip(_ t: String) {
+        withAnimation(Springs.ios) { modeTip = t }
+        guard !store.fixture else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { if modeTip == t { withAnimation(Springs.ios) { modeTip = nil } } }
     }
 
     /// Вспышка как в Telegram: у фронтальной — белый экран и полная яркость, у основной — фонарик сзади.
@@ -1575,7 +1598,8 @@ struct ChatView: View {
     // MARK: кружок над полем ввода
 
     private var recPhase: VoiceRecorder.Phase {
-        let p = notePhase != .idle ? notePhase : recorder.phase
+        // отменённый кружок ещё закрывает файл, но на экране записи уже нет
+        let p = noteFinish == .discard ? .idle : (notePhase != .idle ? notePhase : recorder.phase)
         // первые доли секунды удержания запись не показываем: вдруг это тап
         return p == .recording && pressing && !holdShown ? .idle : p
     }
@@ -1583,7 +1607,6 @@ struct ChatView: View {
     private var isRecActive: Bool { recPhase != .idle }
 
     private func startNote() {
-        inputFocused = false
         cam.problem = nil
         cam.reset()
         noteFinish = nil
@@ -1594,8 +1617,9 @@ struct ChatView: View {
         cam.record()
     }
 
-    /// Кружок из меню «+»: сразу запись без рук.
+    /// VoiceOver: кружок без удержания.
     private func recordNoteHandsFree() {
+        inputFocused = false
         videoMode = true
         startNote()
         withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) { notePhase = .locked }
@@ -1657,7 +1681,7 @@ struct ChatView: View {
 
     /// Живой круг камеры над полем ввода (поверх ленты), кольцо до 60 с; в режиме без рук — «сменить камеру» и «стоп».
     @ViewBuilder private var noteOverlay: some View {
-        if notePhase != .idle && !(notePhase == .recording && pressing && !holdShown) {
+        if notePhase != .idle && noteFinish != .discard && !(notePhase == .recording && pressing && !holdShown) {
             ZStack(alignment: .bottom) {
                 // как в Telegram: чат за кружком размыт; «вспышка» — белый экран
                 Group {
@@ -1994,6 +2018,9 @@ struct ChatView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { unseen = 3 }
         case "chat-link":
             draft = "Вот программа курса: https://sguardo.ru/ege"
+        case "chat-notemode":
+            videoMode = true
+            showModeTip("Видео — удерживайте. Звук — нажмите")
         case "chat-menu":
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { withAnimation(Springs.ios) { menuMsg = msgs.last { !$0.isOut && !$0.body.isEmpty } } }
         case "chat-draft":
