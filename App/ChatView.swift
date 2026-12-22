@@ -1377,8 +1377,7 @@ struct ChatView: View {
                     .frame(width: 32, height: 32).background(Circle().fill(Pal.acc))
             }
             .accessibilityLabel(recorder.playing ? "Пауза" : "Прослушать")
-            LevelBars(levels: recorder.levels, count: 26, progress: recorder.playing || recorder.playProgress > 0 ? recorder.playProgress : nil)
-            Spacer(minLength: 0)
+            FullWave(levels: recorder.levels, progress: recorder.playing || recorder.playProgress > 0 ? recorder.playProgress : nil)
             Text(durationText(recorder.elapsed)).font(Typo.body(14, .medium)).monospacedDigit().foregroundStyle(Pal.fg2)
         }
         .padding(.horizontal, 10)

@@ -324,6 +324,26 @@ func durationText(_ t: TimeInterval) -> String {
     return String(format: "%d:%02d", s / 60, s % 60)
 }
 
+/// Волна готовой записи во всю свободную ширину: прослушанное залито, остальное бледнее.
+struct FullWave: View {
+    let levels: [CGFloat]
+    var progress: Double?
+    var body: some View {
+        Canvas { ctx, size in
+            let step: CGFloat = 5
+            let bars = LevelBars.compress(levels, count: max(1, Int(size.width / step)))
+            for (i, v) in bars.enumerated() {
+                let h = max(3, min(1, v) * size.height)
+                let played = progress.map { Double(i) / Double(bars.count) < $0 } ?? true
+                ctx.fill(Path(roundedRect: CGRect(x: CGFloat(i) * step, y: (size.height - h) / 2, width: 3, height: h), cornerRadius: 1.5),
+                         with: .color(Pal.acc.opacity(played ? 0.95 : 0.35)))
+            }
+        }
+        .frame(maxWidth: .infinity).frame(height: 28)
+        .accessibilityHidden(true)
+    }
+}
+
 /// Живая волна записи: свежий звук появляется справа и уезжает влево, занимает всё свободное место.
 struct LiveWave: View {
     let recorder: VoiceRecorder

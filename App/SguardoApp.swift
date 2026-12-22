@@ -148,29 +148,61 @@ extension View {
     /// Переходы внутри вкладки. У вложенных экранов своя шапка (стеклянные кнопки), системная панель скрыта;
     /// в переписке и карточке клиента таб-бар прячется, как в Telegram.
     func destinations() -> some View {
-        navigationDestination(for: Route.self) { route in
+        tabScrim().navigationDestination(for: Route.self) { route in
             Group {
                 switch route {
                 case .chat(let id): ChatView(convId: id).toolbar(.hidden, for: .tabBar)
                 case .client(let id): ClientView(contactId: id).toolbar(.hidden, for: .tabBar)
-                case .folders: FoldersView()
-                case .archive: ArchiveView()
-                case .schedule: ScheduleView(root: false)
-                case .lists: ListsView()
-                case .staff: StaffView()
-                case .partners: PartnerDestination()
-                case .partnerLead(let p, let k): PartnerLeadView(partner: p, lead: k)
-                case .clients: ClientsView()
-                case .billing: BillingView()
-                case .appearance: AppearanceView()
-                case .notifications: NotificationsView()
-                case .privacy: PrivacyView()
-                case .templates: TemplatesView()
-                case .devices: DevicesView()
-                case .channels: ChannelsView()
+                default: RouteScreen(route: route).tabScrim()
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+}
+
+/// Вложенные экраны, у которых таб-бар остаётся виден.
+struct RouteScreen: View {
+    let route: Route
+    var body: some View {
+        switch route {
+        case .folders: FoldersView()
+        case .archive: ArchiveView()
+        case .schedule: ScheduleView(root: false)
+        case .lists: ListsView()
+        case .staff: StaffView()
+        case .partners: PartnerDestination()
+        case .partnerLead(let p, let k): PartnerLeadView(partner: p, lead: k)
+        case .clients: ClientsView()
+        case .billing: BillingView()
+        case .appearance: AppearanceView()
+        case .notifications: NotificationsView()
+        case .privacy: PrivacyView()
+        case .templates: TemplatesView()
+        case .devices: DevicesView()
+        case .channels: ChannelsView()
+        case .chat, .client: EmptyView()
+        }
+    }
+}
+
+extension View {
+    /// Мягкая подложка под таб-баром: значки читаются, даже когда под ними едет список.
+    func tabScrim() -> some View { modifier(TabScrim()) }
+}
+
+struct TabScrim: ViewModifier {
+    @Environment(Store.self) private var store
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .bottom) {
+            if !store.chatSelecting {
+                // у чатов фон белый, у остальных вкладок серый
+                let base: Color = store.tab == .chats ? Pal.bg : Pal.page
+                LinearGradient(colors: [base.opacity(0), base.opacity(0.9)], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
+                    .frame(height: 24)
+                    .allowsHitTesting(false)
+            }
         }
     }
 }
