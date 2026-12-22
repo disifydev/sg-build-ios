@@ -141,7 +141,7 @@ struct Tile: View {
                 Text(note).font(Typo.body(13, .medium)).foregroundStyle(filled ? Color.white.opacity(0.85) : noteColor).lineLimit(1).minimumScaleFactor(0.8)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: note == nil ? 56 : 76, alignment: .topLeading)
         .padding(.horizontal, 16).padding(.vertical, 14)
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(filled ? AnyShapeStyle(Color(hex: 0x134A4F)) : AnyShapeStyle(Pal.card)))
     }

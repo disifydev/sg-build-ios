@@ -12,7 +12,8 @@ struct LinkPreviewCard: View {
         let ink = out ? Pal.onBubOut : Pal.fg
         // уже известное превью рисуется сразу: пузырь не прыгает при прокрутке
         let preview = loaded ?? store.linkPreviews[url.absoluteString]
-        Group {
+        // VStack, а не Group: у пустой группы задача загрузки не запускается
+        VStack(spacing: 0) {
             if let p = preview, !(p.title ?? "").isEmpty || !(p.description ?? "").isEmpty {
                 Button { UIApplication.shared.open(url) } label: {
                     VStack(alignment: .leading, spacing: 0) {
@@ -431,5 +432,104 @@ struct ReplyPan: UIGestureRecognizerRepresentable {
         case .cancelled, .failed: ReplySwipe.end(offset, reply: false, onReply)
         default: break
         }
+    }
+}
+
+// MARK: - текст с переводом
+
+/// Текст сообщения. Если есть перевод, крупно стоит русский, а оригинал раскрывается под ним:
+/// читать удобно сразу, без поиска мелкой строки. Пока входящее переводится, под ним мерцают строки.
+struct BubbleText: View {
+    @Environment(Store.self) private var store
+    let message: Message
+    let convId: String
+    /// клон в меню и исходящие в пути: без кнопок
+    var compact = false
+    @State private var original = false
+
+    private var russian: String? {
+        guard let t = message.translation?.text, !t.isEmpty, !Bubble.sameText(t, message.text ?? "") else { return nil }
+        return t
+    }
+
+    private var working: Bool {
+        guard !message.isOut, message.translation == nil, !compact, store.translating[convId] == .working else { return false }
+        let letters = message.body.unicodeScalars.filter { CharacterSet.letters.contains($0) }
+        return letters.count > 1 && letters.filter { (0x0400...0x04FF).contains(Int($0.value)) }.count * 2 < letters.count
+    }
+
+    var body: some View {
+        let out = message.isOut
+        let ink = out ? CPal.bubOutText : CPal.bubInText
+        let soft = out ? CPal.bubOutMeta : CPal.text2
+        let main = russian ?? message.body
+        VStack(alignment: .leading, spacing: 5) {
+            Text(main.isEmpty ? AttributedString("Вложение") : ChatLinks.text(main))
+                .font(Typo.chat(15.5))
+                .tint(Pal.acc)
+                .tracking(-0.19)
+                .foregroundStyle(ink)
+                .lineSpacing(2.5)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.opacity)
+            if working { TranslatingLines(ink: ink).transition(.opacity) }
+            if russian != nil {
+                if original {
+                    HStack(alignment: .top, spacing: 8) {
+                        Capsule().fill(Pal.acc.opacity(0.55)).frame(width: 2.5)
+                        Text(ChatLinks.text(message.body))
+                            .font(Typo.chat(14))
+                            .tint(Pal.acc)
+                            .foregroundStyle(soft)
+                            .lineSpacing(2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+                Button {
+                    haptic()
+                    withAnimation(Springs.ios) { original.toggle() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(icon: "character.bubble").font(.system(size: 12))
+                        Text(original ? "Скрыть" : (out ? "Что получил клиент" : "Оригинал")).font(Typo.chat(12.5, .medium))
+                        Image(icon: "chevron.down").font(.system(size: 9)).rotationEffect(.degrees(original ? 180 : 0))
+                    }
+                    .foregroundStyle(Pal.acc)
+                    .frame(minHeight: 24)
+                    .contentShape(Rectangle().inset(by: -8))
+                }
+                .buttonStyle(PressStyle())
+                .disabled(compact)
+                .accessibilityLabel(original ? "Скрыть оригинал" : "Показать оригинал")
+            }
+        }
+        .animation(Springs.ios, value: russian)
+        .animation(.easeOut(duration: 0.2), value: working)
+        .onAppear { if store.fixture, ProcessInfo.processInfo.arguments.contains("chat-tr"), !out, message.id.hasSuffix("_1") { original = true } }
+    }
+}
+
+/// Две мерцающие строки на месте будущего перевода.
+private struct TranslatingLines: View {
+    let ink: Color
+    @Environment(\.accessibilityReduceMotion) private var still
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { ctx in
+            let t: Double = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
+            let x: Double = still ? 0.5 : t * 1.8 - 0.4
+            VStack(alignment: .leading, spacing: 6) {
+                Capsule().frame(width: 150, height: 8)
+                Capsule().frame(width: 96, height: 8)
+            }
+            .foregroundStyle(LinearGradient(colors: [ink.opacity(0.10), Pal.acc.opacity(0.42), ink.opacity(0.10)],
+                                            startPoint: UnitPoint(x: x - 0.35, y: 0.5), endPoint: UnitPoint(x: x + 0.35, y: 0.5)))
+        }
+        .padding(.vertical, 4)
+        .accessibilityLabel("Перевожу")
     }
 }

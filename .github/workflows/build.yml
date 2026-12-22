@@ -292,7 +292,7 @@ jobs:
           git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/$GITHUB_REPOSITORY.git" shots:shots/$GITHUB_RUN_NUMBER
 
       - name: Подпись
-        if: steps.screens.outcome == 'success'
+        if: steps.screens.outcome == 'success' && (github.event_name == 'push' || inputs.upload)
         env:
           ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
           DIST_P12: ${{ secrets.DIST_P12 }}
@@ -319,7 +319,7 @@ jobs:
           echo "$ASC_KEY_CONTENT" | base64 --decode > "$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8"
 
       - name: Архив
-        if: steps.screens.outcome == 'success'
+        if: steps.screens.outcome == 'success' && (github.event_name == 'push' || inputs.upload)
         run: |
           set -o pipefail
           ruby -ryaml -e '
@@ -337,7 +337,7 @@ jobs:
           echo "архив собран, сборка $BUILD_NUMBER"
 
       - name: Экспорт .ipa
-        if: steps.screens.outcome == 'success'
+        if: steps.screens.outcome == 'success' && (github.event_name == 'push' || inputs.upload)
         run: |
           set -o pipefail
           cat > build/ExportOptions.plist <<EOF

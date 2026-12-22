@@ -56,7 +56,7 @@ static float4 eyeShade(float2 uv, float time, float2 look, float lid, float pupi
     float3 ax = normalize(float3(0.30 + 0.10 * sin(time * 0.7), 1.0, -0.42 + 0.12 * cos(time * 0.53)));
     ax = normalize(mix(normalize(float3(1.0, 0.25, 0.9)), ax, ringIn));
     float RR = mix(0.62, 0.855, ringIn);
-    float rr = 0.030 * smoothstep(0.0, 0.25, ringIn);
+    float rr = 0.036 * smoothstep(0.0, 0.25, ringIn);
     float4 ball = float4(0.0);
     float tb = 1e5;
     float closest = length(ro - rd * b);
@@ -123,13 +123,13 @@ static float4 eyeShade(float2 uv, float time, float2 look, float lid, float pupi
     float tr = 0.0;
     if (rr > 0.001) {
         float t = 3.4; float best = 1e5; float bt = t;
-        for (int i = 0; i < 56; i++) {
+        for (int i = 0; i < 80; i++) {
             float d = eyeRingD(ro + rd * t, ax, RR, rr);
             if (d < best) { best = d; bt = t; }
-            if (d < 0.0006 || t > 5.9) { break; }
+            if (d < px * 0.08 || t > 5.9) { break; }
             t += d * 0.92;
         }
-        float rc = smoothstep(px * 1.1, -px * 0.4, best);
+        float rc = smoothstep(px * 1.3, px * 0.25, best);
         if (rc > 0.0) {
             float3 p = ro + rd * bt;
             float h = dot(p, ax);
@@ -139,7 +139,7 @@ static float4 eyeShade(float2 uv, float time, float2 look, float lid, float pupi
             float3 rf = reflect(rd, n);
             float a = atan2(dot(c0, normalize(cross(ax, float3(0.0, 0.0, 1.0)))), c0.z);
             float3 irid = 0.5 + 0.5 * cos(float3(0.0, 1.7, 3.6) + a * 1.0 + dot(n, -rd) * 3.0 + time * 0.35);
-            float3 base = mix(float3(0.50, 0.42, 0.78), float3(0.88, 0.85, 1.0), w);
+            float3 base = mix(float3(0.40, 0.30, 0.74), float3(0.80, 0.74, 1.0), w);
             base = mix(base, base * (0.72 + 0.55 * irid), 0.55);
             float fr = 0.10 + 0.70 * pow(1.0 - clamp(dot(n, -rd), 0.0, 1.0), 3.0);
             float3 env = eyeEnv(rf);

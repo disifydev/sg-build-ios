@@ -99,21 +99,21 @@ struct MainView: View {
         return TabView(selection: $store.tab) {
             SwiftUI.Tab(value: Tab.summary) {
                 NavigationStack(path: $store.summaryPath) { SummaryView().destinations() }
-            } label: { Image(icon: store.tab == .summary ? "square.grid.2x2.fill" : "square.grid.2x2").accessibilityLabel("Сводка") }
+            } label: { Image(icon: store.tab == .summary ? "square.grid.2x2.fill" : "square.grid.2x2").environment(\.symbolVariants, .none).accessibilityLabel("Сводка") }
             SwiftUI.Tab(value: Tab.chats) {
                 NavigationStack(path: $store.chatsPath) { ChatsView().destinations() }
-            } label: { Image(icon: store.tab == .chats ? "bubble.left.fill" : "bubble.left").accessibilityLabel("Чаты") }
+            } label: { Image(icon: store.tab == .chats ? "bubble.left.fill" : "bubble.left").environment(\.symbolVariants, .none).accessibilityLabel("Чаты") }
             .badge(store.totalUnread)
             SwiftUI.Tab(value: Tab.schedule) {
                 NavigationStack(path: $store.schedulePath) { ScheduleView(root: true).destinations() }
-            } label: { Image(icon: store.tab == .schedule ? "calendar.fill" : "calendar").accessibilityLabel("Расписание") }
+            } label: { Image(icon: store.tab == .schedule ? "calendar.fill" : "calendar").environment(\.symbolVariants, .none).accessibilityLabel("Расписание") }
             SwiftUI.Tab(value: Tab.payments) {
                 NavigationStack(path: $store.paymentsPath) { PaymentsView().destinations() }
-            } label: { Image(icon: store.tab == .payments ? "creditcard.fill" : "creditcard").accessibilityLabel("Оплаты") }
+            } label: { Image(icon: store.tab == .payments ? "creditcard.fill" : "creditcard").environment(\.symbolVariants, .none).accessibilityLabel("Оплаты") }
             // роль .search даёт системный отдельный круг справа от капсулы; поиска внутри нет
             SwiftUI.Tab(value: Tab.profile, role: .search) {
                 NavigationStack(path: $store.profilePath) { ProfileView().destinations() }
-            } label: { Image(icon: "ellipsis").accessibilityLabel("Ещё") }
+            } label: { Image(icon: "ellipsis").environment(\.symbolVariants, .none).accessibilityLabel("Ещё") }
         }
         .tint(Pal.acc)
         .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -184,7 +184,7 @@ struct ToastView: View {
                 HStack(spacing: 8) {
                     Image(icon: t.ok ? "checkmark" : "xmark")
                         .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(t.ok ? Pal.mint : Pal.danger)
+                        .foregroundStyle(t.ok ? Pal.acc : Pal.danger)
                     Text(t.text).font(Typo.body(14)).foregroundStyle(Pal.fg).multilineTextAlignment(.leading)
                     Spacer(minLength: 0)
                     if let undo = t.undo, !store.locked {
@@ -200,8 +200,12 @@ struct ToastView: View {
                         .accessibilityIdentifier("toast-undo")
                     }
                 }
-                .padding(.horizontal, 14).padding(.vertical, 12)
-                .glassRect(18)
+                .padding(.horizontal, 16).padding(.vertical, 13)
+                .background {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Pal.card)
+                        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Pal.line, lineWidth: 0.5))
+                        .shadow(color: .black.opacity(0.16), radius: 22, y: 8)
+                }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 96)
                 .transition(.move(edge: .bottom).combined(with: .opacity))

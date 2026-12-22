@@ -46,6 +46,7 @@ enum Fixture {
                 Message(id: "m\(i)_\(j)", dir: m.0, text: m.1, at: ago(m.2), author: nil, attachments: nil, translation: nil)
             }
             if i == 0 { msgs = mediaChat(ago) }
+            if i == 4, ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("chat-tr") }) { msgs = translatedChat(ago) }
             convs.append(Conversation(id: vid, contactId: cid, network: p.net, messages: msgs, older: 0, unread: p.unread, channelId: "ch_\(p.net)"))
             events.append(AppEvent(id: "e\(i)", type: "lead_created", contactId: cid, at: ago(firstMin), meta: nil))
             for (j, m) in p.msgs.enumerated() {
@@ -188,6 +189,20 @@ enum Fixture {
     }
 
     /// Переписка с фото, голосовым, ответом и кружком — для снимков чата и просмотрщика.
+    static func translatedChat(_ ago: (Double) -> String) -> [Message] {
+        func m(_ id: String, _ dir: String, _ text: String, _ at: Double, _ ru: String?) -> Message {
+            Message(id: id, dir: dir, text: text, at: ago(at), author: nil, attachments: nil,
+                    translation: ru.map { Translation(lang: "tr", text: $0, from: "tr") })
+        }
+        return [
+            m("m4_0", "out", "Merhaba! Sitenizi inceledik ve birkaç önerimiz var.", 60, "Здравствуйте! Мы посмотрели ваш сайт, есть пара предложений."),
+            m("m4_1", "in", "Merhaba, teşekkür ederim. Fiyatı ve teslim süresini yazar mısınız?", 42, "Здравствуйте, спасибо. Напишите, пожалуйста, цену и срок."),
+            m("m4_2", "out", "Site 3 hafta sürer. Fiyat listesini gönderiyorum.", 40, "Сайт займёт 3 недели. Отправляю список цен."),
+            m("m4_3", "in", "Harika, yarın saat 15:00'te görüşebilir miyiz?", 6, "Отлично, можем созвониться завтра в 15:00?"),
+            m("m4_4", "in", "Bir de örnek çalışmalarınızı görmek isterim", 1, nil),
+        ]
+    }
+
     static func mediaChat(_ ago: (Double) -> String) -> [Message] {
         let photo = Attachment(kind: "image", name: "Фото", url: "fixture:photo-1", mediaId: nil, mime: "image/jpeg", round: nil)
         let photo2 = Attachment(kind: "image", name: "Фото", url: "fixture:photo-2", mediaId: nil, mime: "image/jpeg", round: nil)

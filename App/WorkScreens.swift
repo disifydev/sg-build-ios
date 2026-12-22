@@ -149,7 +149,7 @@ struct ScheduleView: View {
     /// К текущему часу сегодня, к первой встрече в другой день.
     private func focus(_ proxy: ScrollViewProxy, _ list: [Lesson]) {
         let hour: Int
-        if Calendar.current.isDateInToday(day) { hour = Calendar.current.component(.hour, from: Date()) }
+        if Calendar.current.isDateInToday(day), Calendar.current.component(.hour, from: Date()) >= 6 { hour = Calendar.current.component(.hour, from: Date()) }
         else if let f = list.first { hour = Calendar.current.component(.hour, from: f.start) }
         else { return }
         DispatchQueue.main.async { withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo("h\(max(0, hour - 1))", anchor: .top) } }
@@ -268,7 +268,9 @@ struct DayTimeline: View {
         }
         if cal.isDateInToday(day) {
             let h = cal.component(.hour, from: Date())
-            lo = min(lo, h); hi = max(hi, h + 1)
+            // глубокой ночью лента всё равно начинается с утра
+            if h >= 6 { lo = min(lo, h) }
+            hi = max(hi, h + 1)
         }
         return lo...min(24, max(hi, lo + 1))
     }
@@ -315,6 +317,7 @@ struct DayTimeline: View {
                             Rectangle().fill(Pal.red).frame(height: 1.5)
                         }
                         .offset(y: y(t.date, lo) - 9)
+                        .opacity(y(t.date, lo) >= 0 ? 1 : 0)
                     }
                     .allowsHitTesting(false)
                 }

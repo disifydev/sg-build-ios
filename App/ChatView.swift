@@ -444,6 +444,12 @@ struct ChatView: View {
                 UIPasteboard.general.string = m.body
                 showChatToast("Скопировано")
             })
+            if let t = m.translation?.text, !t.isEmpty, !Bubble.sameText(t, m.body) {
+                a.append(MessageMenuAction(title: "Скопировать перевод", icon: "character.bubble") {
+                    UIPasteboard.general.string = t
+                    showChatToast("Скопировано")
+                })
+            }
         }
         if m.isOut && !m.body.isEmpty && m.externalId != nil && (conv.network == "telegram" || conv.network == "whatsapp") {
             a.append(MessageMenuAction(title: "Изменить", icon: "pencil") { startEdit(m) })
@@ -540,7 +546,7 @@ struct ChatView: View {
                             InvoiceCard(message: m, info: inv, deal: store.invoiceDeal(for: m, conv: conv))
                                 .id(m.id)
                         } else {
-                        Bubble(message: m,
+                        Bubble(message: m, convId: convId,
                                highlighted: key.highlight == m.id || key.editing == m.id,
                                canUnsend: canUnsend(m, conv),
                                canReact: conv.network == "telegram" || conv.network == "whatsapp",
@@ -696,7 +702,7 @@ struct ChatView: View {
                         Color.clear.frame(width: 44, height: 44)
                     } else {
                         Button { store.open(.client(contact.id)) } label: {
-                            Avatar(name: contact.name, hue: contact.displayHue, url: contact.avatar, size: 44)
+                            Avatar(name: store.name(contact), hue: contact.displayHue, url: contact.avatar, size: 44)
                                 .overlay(alignment: .bottomTrailing) {
                                     NetLogo(net: conv.network, size: 15)
                                         .overlay(Circle().stroke(CPal.chatBg, lineWidth: 1.5))
@@ -909,7 +915,8 @@ struct ChatView: View {
                 }
                 .transition(.scale(scale: 0.6, anchor: .bottomTrailing).combined(with: .opacity))
             }
-            if let t = store.translating[conv.id], !selectMode, !isRecActive {
+            // ход перевода виден в самих сообщениях, внизу — только сбой с кнопкой «Повторить»
+            if let t = store.translating[conv.id], t != .working, !selectMode, !isRecActive {
                 TranslateStatus(phase: t) { Task { await store.translateIncoming(conv.id) } }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -964,7 +971,7 @@ struct ChatView: View {
                 Spacer()
                 Text("клиент не увидит").font(Typo.body(12)).foregroundStyle(Pal.fg3)
             }
-            HStack(spacing: 8) {
+            VStack(spacing: 8) {
                 Button {
                     if intent.paid {
                         store.hideHint(conv.id, lastMessageId: m.id)
@@ -973,23 +980,23 @@ struct ChatView: View {
                         Task { await apply(intent, contact) }
                     }
                 } label: {
-                    Text(intent.action).font(Typo.body(13.5, .semibold)).multilineTextAlignment(.center)
-                        .padding(.horizontal, 10).padding(.vertical, 4)
-                        .frame(maxWidth: .infinity, minHeight: 40).primaryFill(14)
+                    Text(intent.action).font(Typo.body(15, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, minHeight: 44).primaryFill(22)
                 }
                 .buttonStyle(PressStyle())
+                HStack(spacing: 8) {
                 if intent.promise {
                     Button { store.hideHint(conv.id, lastMessageId: m.id); sheet = .paid } label: {
-                        Text("Уже оплатил").font(Typo.body(13.5, .semibold)).foregroundStyle(Pal.fg).padding(.horizontal, 12).frame(height: 40).contentShape(Rectangle())
+                        Text("Уже оплатил").font(Typo.body(13.5, .semibold)).foregroundStyle(Pal.fg).frame(maxWidth: .infinity).frame(height: 40).background(Capsule().fill(Pal.fill)).contentShape(Capsule())
                     }
                     .buttonStyle(PressStyle())
-                    .glass(.light, in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
                 }
                 Button { withAnimation { store.hideHint(conv.id, lastMessageId: m.id) } } label: {
-                    Text("Нет").font(Typo.body(14)).foregroundStyle(Pal.fg).padding(.horizontal, 14).frame(height: 40).contentShape(Rectangle())
+                    Text("Нет").font(Typo.body(13.5, .semibold)).foregroundStyle(Pal.fg).frame(maxWidth: .infinity).frame(height: 40).background(Capsule().fill(Pal.fill)).contentShape(Capsule())
                 }
                 .buttonStyle(PressStyle())
-                .glass(.light, in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+                }
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
@@ -1128,26 +1135,27 @@ struct ChatView: View {
     /// Компактный переключатель над полем ввода (только пока поле в фокусе): «🌐 RU → EN» и тумблер.
     private func translateChip(_ lang: String) -> some View {
         let code: String = String(lang.prefix(2)).uppercased()
+        let on = store.translateOut
         return HStack {
             Button {
                 haptic()
-                withAnimation(.spring(response: 0.3)) { store.translateOut.toggle() }
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { store.translateOut.toggle() }
             } label: {
-                HStack(spacing: 6) {
-                    Image(icon: "globe").font(.system(size: 11, weight: .semibold))
-                    Text(store.translateOut ? "RU → \(code)" : "без перевода").font(Typo.body(12, .medium)).lineLimit(1)
-                    ZStack(alignment: store.translateOut ? .trailing : .leading) {
-                        Capsule().fill(store.translateOut ? Pal.fg.opacity(0.85) : Pal.fg.opacity(0.2))
-                        Circle().fill(store.translateOut ? Pal.page : Pal.fg).frame(width: 11, height: 11).padding(2)
-                    }
-                    .frame(width: 26, height: 15)
+                HStack(spacing: 7) {
+                    Image(icon: "character.bubble").font(.system(size: 14))
+                    Text(on ? "Уйдёт на \(LangName.prepIn(lang))" : "Уйдёт как написано").font(Typo.body(14, .medium)).lineLimit(1)
+                        .contentTransition(.opacity)
+                    Text(on ? code : "RU").font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(on ? Pal.onAcc : Pal.fg2)
+                        .padding(.horizontal, 6).frame(height: 18)
+                        .background(Capsule().fill(on ? Pal.acc : Pal.fill))
                 }
-                .foregroundStyle(Pal.fg.opacity(0.9))
-                .padding(.horizontal, 10).frame(height: 26)
-                .glassCapsule(.dark)
+                .foregroundStyle(on ? Pal.fg : Pal.fg2)
+                .padding(.leading, 12).padding(.trailing, 7).frame(height: 34)
+                .glassCapsule(.light)
+                .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(store.translateOut ? "перевод при отправке включён" : "перевод при отправке выключен")
+            .buttonStyle(PressStyle())
+            .accessibilityLabel(on ? "Перевод ответа включён" : "Перевод ответа выключен")
             Spacer(minLength: 0)
         }
     }
@@ -1242,15 +1250,18 @@ struct ChatView: View {
         return HStack(spacing: 10) {
             liveTime(note: notePhase != .idle, dot: 10)
             if notePhase == .idle {
-                liveLevels(count: 14).opacity(1 - cancelProgress)
+                LiveWave(recorder: recorder).opacity(1 - cancelProgress)
+            } else {
+                Spacer(minLength: 4)
             }
-            Spacer(minLength: 4)
             HStack(spacing: 4) {
                 Image(icon: "chevron.left").font(.system(size: 13, weight: .semibold))
-                Text("влево — отмена").font(Typo.body(14))
+                Text("отмена").font(Typo.body(14)).lineLimit(1).fixedSize()
             }
             .foregroundStyle(Pal.fg2.opacity(1 - cancelProgress * 0.7))
             .offset(x: min(0, dragX * 0.5))
+            // место под раздутую кнопку записи
+            .padding(.trailing, 26)
         }
         .padding(.horizontal, 16)
         .frame(height: 44)
@@ -1263,15 +1274,9 @@ struct ChatView: View {
             HStack(spacing: 10) {
                 Circle().fill(Pal.danger).frame(width: dot, height: dot)
                     .opacity(0.35 + 0.65 * (0.5 + 0.5 * cos(t * .pi * 2)))
-                Text(durationCenti(t)).font(Typo.body(15, .medium)).monospacedDigit().foregroundStyle(Pal.fg)
+                Text(durationText(t)).font(Typo.body(15, .medium)).monospacedDigit().foregroundStyle(Pal.fg)
                     .lineLimit(1).fixedSize()
             }
-        }
-    }
-
-    private func liveLevels(count: Int) -> some View {
-        TimelineView(.animation) { _ in
-            LevelBars(levels: recorder.levels, count: count)
         }
     }
 
@@ -1313,18 +1318,21 @@ struct ChatView: View {
             }
             .accessibilityLabel("Удалить запись")
             liveTime(note: false, dot: 9)
-            liveLevels(count: 12).opacity(recorder.paused ? 0.4 : 1).clipped()
-            Spacer(minLength: 0)
+            LiveWave(recorder: recorder).opacity(recorder.paused ? 0.4 : 1)
             Button { recorder.togglePause() } label: {
                 Image(icon: recorder.paused ? "mic.fill" : "pause.fill").font(.system(size: 14)).foregroundStyle(Pal.fg).frame(width: 34, height: 34)
                     .background(Circle().fill(Pal.fg.opacity(0.12)))
             }
             .accessibilityLabel(recorder.paused ? "Продолжить запись" : "Пауза")
+            // прослушать можно на паузе: одна лишняя кнопка во время записи не мешает
+            if recorder.paused {
             Button { recorder.toPreview() } label: {
-                Image(icon: "stop.fill").font(.system(size: 14)).foregroundStyle(Pal.fg).frame(width: 34, height: 34)
-                    .background(Circle().fill(Pal.fg.opacity(0.18)))
+                Image(icon: "play.fill").font(.system(size: 14)).foregroundStyle(Pal.onAcc).frame(width: 34, height: 34)
+                    .background(Circle().fill(Pal.acc))
             }
+            .transition(.scale(scale: 0.5).combined(with: .opacity))
             .accessibilityLabel("Остановить и прослушать")
+            }
         }
         .padding(.horizontal, 10)
         .frame(height: 44)
@@ -1991,6 +1999,7 @@ struct ChatView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { pinAsk = msgs.first { $0.isOut && !$0.body.isEmpty } }
         case "chat-tr":
             inputFocused = true
+            store.translating[convId] = .working
         case "chat-tr-sheet":
             sheet = .translate
         case "chat-voice":
@@ -2037,6 +2046,8 @@ struct ChatView: View {
 struct Bubble: View {
     enum SendState { case sent, sending, failed }
     let message: Message
+    /// чат: по нему пузырь видит, что входящее сейчас переводится
+    var convId = ""
     var highlighted = false
     var canUnsend = false
     var canReact = false
@@ -2274,32 +2285,10 @@ struct Bubble: View {
         .foregroundStyle(out ? CPal.bubOutMeta : CPal.bubInMeta)
     }
 
-    /// Текст всегда по левому краю, перевод мелко под оригиналом, время в правом нижнем углу.
-    /// Текст 15,5 Onest слева, перевод под тонкой чертой мелко с иконкой, время в строке справа.
+    /// Текст слева, время в правом нижнем углу. Перевод — см. `BubbleText`.
     private func textBlock(out: Bool, inMedia: Bool = false) -> some View {
         TrailingTimeLayout {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(message.body.isEmpty ? AttributedString("Вложение") : ChatLinks.text(message.body))
-                    .font(Typo.chat(15.5))
-                    .tint(Pal.acc)
-                    .tracking(-0.19)
-                    .foregroundStyle(out ? CPal.bubOutText : CPal.bubInText)
-                    .lineSpacing(2.5)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let tr = message.translation, !tr.text.isEmpty, !Self.sameText(tr.text, message.text ?? "") {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Rectangle().fill(CPal.separator).frame(height: 0.75)
-                        (Text(Image(icon: "character.bubble")).foregroundColor(Pal.acc) + Text("  " + (out ? "вы написали: " : "")) + Text(ChatLinks.text(tr.text)))
-                            .font(Typo.chat(12.8))
-                            .tint(Pal.acc)
-                            .foregroundStyle(out ? CPal.bubOutMeta : CPal.text2)
-                            .lineSpacing(1.5)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
+            BubbleText(message: message, convId: convId, compact: !interactive)
             time(out: out)
         }
         .padding(.horizontal, inMedia ? 8 : 11)
@@ -2418,6 +2407,8 @@ enum LangName {
 
 
 extension LangName {
+    /// «Уйдёт на турецком»
+    static func prepIn(_ code: String) -> String { acc[String(code.lowercased().prefix(2))] == nil ? "языке клиента" : prep(code) }
     /// «на турецком»
     static func prep(_ code: String) -> String {
         let a = acc(code)
@@ -2432,23 +2423,21 @@ struct ChatTranslateHint: View {
     let done: () -> Void
     var body: some View {
         ZStack {
-            Color.black.opacity(0.45).ignoresSafeArea().onTapGesture(perform: done)
-            VStack(alignment: .leading, spacing: 12) {
-                Image(icon: "globe").font(.system(size: 26, weight: .semibold))
-                Text("Пишите по-русски").font(Typo.display(20))
-                Text("Сообщения клиента переводятся на русский, а ваш ответ уйдёт на \(langName) автоматически. Перевод выключается значком языка в шапке чата.")
-                    .font(Typo.body(15)).foregroundStyle(.white.opacity(0.8)).lineSpacing(3)
+            Color.black.opacity(0.4).ignoresSafeArea().onTapGesture(perform: done)
+            VStack(spacing: 10) {
+                EyeView(size: 130)
+                Text("Пишите по-русски").font(Typo.display(24)).foregroundStyle(Pal.fg)
+                Text("Сообщения клиента вы видите сразу на русском. Ваш ответ уйдёт на \(langName).")
+                    .font(Typo.body(16)).foregroundStyle(Pal.fg2).lineSpacing(3).multilineTextAlignment(.center)
                 Button(action: done) {
-                    Text("Понятно").font(Typo.body(16, .semibold)).foregroundStyle(.black)
-                        .frame(maxWidth: .infinity).frame(height: 48)
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white))
+                    Text("Понятно").font(Typo.body(17, .semibold)).frame(maxWidth: .infinity).frame(height: 52).primaryFill()
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
+                .padding(.top, 10)
             }
-            .foregroundStyle(Pal.fg)
-            .padding(20)
-            .glassRect(28)
-            .padding(.horizontal, 24)
+            .padding(22)
+            .background(RoundedRectangle(cornerRadius: 32, style: .continuous).fill(Pal.card))
+            .padding(.horizontal, 28)
         }
         .transition(.opacity)
     }
@@ -2461,7 +2450,7 @@ struct TranslateSheet: View {
 
     var body: some View {
         SheetBox(title: "Перевод переписки", subtitle: "Клиент пишет на \(LangName.prep(lang))") {
-            Text("Входящие переводим на русский автоматически — перевод под сообщением. Вы пишете по-русски, а клиенту уходит на \(LangName.acc(lang)).")
+            Text("Входящие переводим на русский автоматически. Оригинал открывается под сообщением. Вы пишете по-русски, а клиенту уходит на \(LangName.acc(lang)).")
                 .font(Typo.body(14)).foregroundStyle(Pal.fg2).lineSpacing(3)
                 .padding(.horizontal, 8).padding(.bottom, 6)
             SheetOption(icon: "globe", title: "Переводить мои ответы", subtitle: store.translateOut ? "уйдёт на \(LangName.acc(lang))" : "уйдёт как написано", action: {

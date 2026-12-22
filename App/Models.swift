@@ -72,6 +72,8 @@ struct Message: Codable, Identifiable, Hashable {
     var body: String { text ?? "" }
 
     var preview: String {
+        // в списках — сразу по-русски, если перевод есть
+        if let t = translation?.text, !t.isEmpty { return t }
         if !body.isEmpty { return body }
         if attachments?.first?.round == true { return "Кружок" }
         switch attachments?.first?.kind {

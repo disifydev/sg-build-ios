@@ -323,3 +323,29 @@ func durationText(_ t: TimeInterval) -> String {
     let s: Int = max(0, Int(t.rounded(.down)))
     return String(format: "%d:%02d", s / 60, s % 60)
 }
+
+/// Живая волна записи: свежий звук появляется справа и уезжает влево, занимает всё свободное место.
+struct LiveWave: View {
+    let recorder: VoiceRecorder
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: recorder.paused)) { _ in
+            let levels = recorder.levels
+            Canvas { ctx, size in
+                let step: CGFloat = 5
+                let n = Int(size.width / step)
+                for i in 0..<max(0, n) {
+                    let k = levels.count - 1 - i
+                    let v: CGFloat = k >= 0 ? levels[k] : 0
+                    let h = max(3, min(1, v) * size.height)
+                    let x = size.width - CGFloat(i) * step - 3
+                    // к левому краю волна тает
+                    let fade = min(1, x / 36)
+                    ctx.fill(Path(roundedRect: CGRect(x: x, y: (size.height - h) / 2, width: 3, height: h), cornerRadius: 1.5),
+                             with: .color(Pal.acc.opacity((k >= 0 ? 0.9 : 0.25) * Double(max(0, fade)))))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity).frame(height: 28)
+        .accessibilityHidden(true)
+    }
+}

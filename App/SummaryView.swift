@@ -238,15 +238,17 @@ struct SummaryView: View {
                     .lineLimit(1).minimumScaleFactor(0.5)
                     .contentTransition(.numericText(value: st.revenue))
                     .padding(.top, 4)
-                if let d = delta(st.revenue, st.revenuePrev) {
-                    Text(d + " " + prevName).font(Typo.body(13, .semibold))
+                // утром «−100% к вчера» только пугает: пока оплат нет, показываем вчерашнюю сумму
+                if let d = st.revenue == 0 && period == "today" && st.revenuePrev > 0 ? "Вчера " + Fmt.money(st.revenuePrev, currency: cur)
+                    : delta(st.revenue, st.revenuePrev).map({ $0 + " " + prevName }) {
+                    Text(d).font(Typo.body(13, .semibold))
                         .padding(.horizontal, 10).frame(height: 24)
                         .background(Capsule().fill(Pal.onAcc.opacity(0.16)))
                         .padding(.top, 6)
                 }
                 HStack(alignment: .bottom, spacing: st.income.count > 12 ? 3 : 8) {
                     ForEach(Array(st.income.enumerated()), id: \.offset) { i, v in
-                        Capsule()
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .fill(Pal.onAcc.opacity(i == st.income.count - 1 ? 0.95 : 0.3))
                             .frame(maxWidth: .infinity)
                             .frame(height: max(6, 54 * CGFloat(v / mx)))

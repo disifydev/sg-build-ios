@@ -208,18 +208,18 @@ struct ClientView: View {
 
         return VStack(spacing: 0) {
             TopBar(back: { saveNote(); store.pop() }, center: {
-                Text("карточка клиента").font(Typo.body(12)).foregroundStyle(Pal.fg3)
+                EmptyView()
             }, trailing: { Color.clear.frame(width: 44, height: 44) })
             ScrollView {
                 VStack(spacing: 0) {
                     VStack(spacing: 4) {
-                        Avatar(name: c.name, hue: c.displayHue, url: c.avatar, size: 92)
-                            .shadow(color: .black.opacity(0.4), radius: 20, y: 14)
+                        Avatar(name: store.name(c), hue: c.displayHue, url: c.avatar, size: 92)
+                            .shadow(color: .black.opacity(0.14), radius: 18, y: 10)
                         Text(store.name(c)).font(Typo.display(23)).tracking(-0.7).foregroundStyle(Pal.fg).multilineTextAlignment(.center).padding(.top, 10)
                         Text(joinHandle(net.name, c.handle) + " · с " + Fmt.dayLong(c.first))
                             .font(Typo.body(14)).foregroundStyle(Pal.fg2)
                     }
-                    .padding(.top, 4)
+                    .padding(.top, 14)
 
                     HStack(spacing: 8) {
                         action("bubble.left", "Написать") { sheet = .write }
