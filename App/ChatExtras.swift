@@ -18,7 +18,7 @@ struct LinkPreviewCard: View {
                 Button { UIApplication.shared.open(url) } label: {
                     VStack(alignment: .leading, spacing: 0) {
                         if let img = p.image, !img.isEmpty {
-                            Color.clear.frame(width: 252, height: 132)
+                            Color.clear.frame(minWidth: 230, maxWidth: .infinity).frame(height: 148)
                                 .overlay { RemoteImage(raw: img, quiet: true) }
                                 .background(ink.opacity(0.06))
                                 .clipped()
@@ -37,7 +37,7 @@ struct LinkPreviewCard: View {
                             }
                         }
                         .padding(.horizontal, 11).padding(.vertical, 9)
-                        .frame(width: 252, alignment: .leading)
+                        .frame(minWidth: 230, maxWidth: .infinity, alignment: .leading)
                     }
                     .background(ink.opacity(0.07))
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -51,6 +51,8 @@ struct LinkPreviewCard: View {
         .task(id: url) {
             guard store.linkPreviews[url.absoluteString] == nil else { return }
             let p = await store.linkPreview(url)
+            // до появления карточки: лента запоминает, стояли ли внизу
+            if p != nil { NotificationCenter.default.post(name: .sguardoLinkCard, object: nil) }
             withAnimation(.easeOut(duration: 0.2)) { loaded = p }
         }
     }

@@ -243,13 +243,13 @@ struct SummaryView: View {
                     : delta(st.revenue, st.revenuePrev).map({ $0 + " " + prevName }) {
                     Text(d).font(Typo.body(13, .semibold))
                         .padding(.horizontal, 10).frame(height: 24)
-                        .background(Capsule().fill(Pal.onAcc.opacity(0.16)))
+                        .background(Capsule().fill(Color.white.opacity(0.16)))
                         .padding(.top, 6)
                 }
                 HStack(alignment: .bottom, spacing: st.income.count > 12 ? 3 : 8) {
                     ForEach(Array(st.income.enumerated()), id: \.offset) { i, v in
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Pal.onAcc.opacity(i == st.income.count - 1 ? 0.95 : 0.3))
+                            .fill(Color.white.opacity(i == st.income.count - 1 ? 0.95 : 0.3))
                             .frame(maxWidth: .infinity)
                             .frame(height: max(6, 54 * CGFloat(v / mx)))
                     }
@@ -258,12 +258,12 @@ struct SummaryView: View {
                 .padding(.top, 16)
                 .accessibilityHidden(true)
             }
-            .foregroundStyle(Pal.onAcc)
+            .foregroundStyle(Color.white)
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .fill(LinearGradient(colors: [dyn(0x1D6A6F, 0xA8E3DA), dyn(0x103F44, 0x74BDB3)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .fill(LinearGradient(colors: [Color(hex: 0x1D6A6F), Color(hex: 0x103F44)], startPoint: .topLeading, endPoint: .bottomTrailing))
             }
             .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         }

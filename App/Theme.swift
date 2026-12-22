@@ -37,7 +37,7 @@ enum Pal {
     static let gray = dyn(0x8E8E93, 0x8E8E93)
     /// пастель для меток и цветов папок
     static let rose = dyn(0xE59AA0, 0xEFA3A0)
-    static let apricot = dyn(0xE2C06A, 0xE8C070)
+    static let apricot = dyn(0xC48A1C, 0xE8C070)
     static let sky = dyn(0x9CC3D3, 0x8EC0D3)
     static let lav = dyn(0xB9A9DE, 0xB9A9DE)
     static let teal = dyn(0x8FD0C8, 0x9FD3CC)

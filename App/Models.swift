@@ -73,8 +73,8 @@ struct Message: Codable, Identifiable, Hashable {
 
     var preview: String {
         // в списках — сразу по-русски, если перевод есть
-        if let t = translation?.text, !t.isEmpty { return t }
-        if !body.isEmpty { return body }
+        if let t = translation?.text, !t.isEmpty { return t.replacingOccurrences(of: "https://", with: "") }
+        if !body.isEmpty { return body.replacingOccurrences(of: "https://", with: "") }
         if attachments?.first?.round == true { return "Кружок" }
         switch attachments?.first?.kind {
         case "audio": return "Голосовое сообщение"

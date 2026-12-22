@@ -491,6 +491,8 @@ extension Notification.Name {
     /// Началось проигрывание голосового/кружка: остальные в ленте встают на паузу.
     static let sguardoMediaPlay = Notification.Name("sguardoMediaPlay")
     /// Пузырь вырос (раскрыта расшифровка): лента докручивает, если это последнее сообщение.
+    /// карточка сайта загрузилась: кто был внизу ленты, внизу и остаётся
+    static let sguardoLinkCard = Notification.Name("sguardoLinkCard")
     static let sguardoBubbleGrew = Notification.Name("sguardoBubbleGrew")
 }
 

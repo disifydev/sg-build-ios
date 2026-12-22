@@ -96,6 +96,8 @@ struct ChatView: View {
     /// первое непрочитанное: перед ним черта «Новые сообщения»
     @State private var newFrom: String?
     @State private var toDown = 0
+    /// когда отправили своё: карточка ссылки догружается позже и не должна уйти под поле ввода
+    @State private var sentAt = Date.distantPast
     @Environment(\.scenePhase) private var scenePhase
     @State private var sheet: ChatSheet?
     @State private var photoItems: [PhotosPickerItem] = []
@@ -626,6 +628,12 @@ struct ChatView: View {
                     withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
             }
+            .onReceive(NotificationCenter.default.publisher(for: .sguardoLinkCard)) { _ in
+                guard atBottom || Date().timeIntervalSince(sentAt) < 3 else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+                    withAnimation(Springs.ios) { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+            }
             .onChange(of: key.bottomH) { old, new in
                 // панель ввода выросла (ответ, подсказка) — низ ленты не должен уйти под неё
                 if new > old && atBottom { withAnimation(Springs.ios) { proxy.scrollTo("bottom", anchor: .bottom) } }
@@ -671,6 +679,7 @@ struct ChatView: View {
 
     /// Своё сообщение (или кнопка «вниз»): всегда к последнему, черта «Новые» больше не нужна.
     private func sentMine(_ proxy: ScrollViewProxy) {
+        sentAt = Date()
         withAnimation(Springs.ios) { unseen = 0; newFrom = nil }
         toBottom(proxy)
     }
