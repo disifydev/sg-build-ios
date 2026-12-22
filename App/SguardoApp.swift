@@ -198,7 +198,8 @@ struct TabScrim: ViewModifier {
             if !store.chatSelecting {
                 // у чатов фон белый, у остальных вкладок серый
                 let base: Color = store.tab == .chats ? Pal.bg : Pal.page
-                LinearGradient(colors: [base.opacity(0), base.opacity(0.9)], startPoint: .top, endPoint: .bottom)
+                LinearGradient(stops: [.init(color: base.opacity(0), location: 0), .init(color: base.opacity(0.9), location: 0.4), .init(color: base.opacity(0.97), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
                     .ignoresSafeArea()
                     .frame(height: 24)
                     .allowsHitTesting(false)
