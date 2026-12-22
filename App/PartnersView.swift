@@ -75,7 +75,7 @@ struct PartnersView: View {
             HStack {
                 CircleButton(system: "chevron.left", iconSize: 18) { store.pop() }
                 Spacer()
-                Text("пример для клуба").font(Typo.body(12, .semibold)).foregroundStyle(Pal.apricot)
+                Text("пример для клуба").font(Typo.body(12, .semibold)).foregroundStyle(Pal.fg2)
                     .padding(.horizontal, 12).frame(height: 32).glassCapsule()
             }
             .padding(.horizontal, 16).padding(.top, 8)
@@ -100,7 +100,7 @@ struct PartnersView: View {
                             ForEach(["rev", "leads", "conv"], id: \.self) { k in
                                 let l = k == "rev" ? "выручка" : (k == "leads" ? "лиды" : "%")
                                 Button { withAnimation(.spring(response: 0.35)) { sort = k } } label: {
-                                    Text(l).font(Typo.body(12, .semibold)).foregroundStyle(sort == k ? Pal.ink : Pal.fg)
+                                    Text(l).font(Typo.body(12, .semibold)).foregroundStyle(sort == k ? Pal.onAcc : Pal.fg)
                                         .padding(.horizontal, 10).frame(height: 28)
                                         .background(Capsule().fill(sort == k ? Pal.acc : Pal.fg.opacity(0.1)))
                                 }

@@ -312,8 +312,11 @@ extension View {
         return safeAreaInset(edge: .top, spacing: 0) {
             h.background {
                 Rectangle().fill(Pal.page)
-                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.72), .init(color: .clear, location: 1)],
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.84), .init(color: .clear, location: 1)],
                                          startPoint: .top, endPoint: .bottom))
+                    // затухание — под шапкой: строки списка не просвечивают сквозь заголовок
+                    .padding(.bottom, -14)
+                    .allowsHitTesting(false)
                     .ignoresSafeArea(edges: .top)
             }
         }

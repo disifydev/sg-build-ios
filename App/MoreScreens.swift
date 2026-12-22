@@ -284,7 +284,7 @@ struct TemplateEditSheet: View {
             .navigationTitle(template == nil ? "Новый шаблон" : "Шаблон")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { Image(icon: "xmark") } }
+                ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { Image(icon: "xmark").foregroundStyle(Pal.fg) } }
             }
         }
         .presentationDetents([.large])

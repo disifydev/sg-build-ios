@@ -256,6 +256,8 @@ enum ChatLinks {
             out[ar].link = link
             out[ar].underlineStyle = Text.LineStyle.single
         }
+        // «https://» в пузыре только ломает строку; адрес сайта остаётся виден целиком
+        while let r = out.range(of: "https://"), out[r].link != nil { out.removeSubrange(r) }
         if cache.count > 1500 { cache.removeAll(keepingCapacity: true) }
         cache[s] = out
         return out

@@ -20,7 +20,7 @@ enum Pal {
     /// label / secondaryLabel / tertiaryLabel
     static let fg = dyn(0x000000, 0xFFFFFF)
     static let fg2 = dyn(0x3C3C43, 0xEBEBF5, 0.6, 0.6)
-    static let fg3 = dyn(0x3C3C43, 0xEBEBF5, 0.3, 0.3)
+    static let fg3 = dyn(0x3C3C43, 0xEBEBF5, 0.44, 0.42)
     static let acc = dyn(0x134A4F, 0x8FD3C9)
     static let wine = dyn(0x7B1419, 0xE8918F)
     /// системные цвета iOS

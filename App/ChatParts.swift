@@ -9,6 +9,8 @@ import AVFoundation
 /// если текст в одну строку и время помещается рядом — время в той же строке.
 struct TrailingTimeLayout: Layout {
     var gap: CGFloat = 8
+    /// последняя строка — короткая кнопка такой ширины: время встаёт рядом с ней, а не отдельной строкой
+    var footer: CGFloat = 0
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard subviews.count == 2 else { return subviews.first?.sizeThatFits(proposal) ?? .zero }
@@ -19,6 +21,9 @@ struct TrailingTimeLayout: Layout {
             return CGSize(width: free.width + gap + t.width, height: max(free.height, t.height))
         }
         let c = subviews[0].sizeThatFits(ProposedViewSize(width: maxW, height: nil))
+        if footer > 0, footer + gap + t.width <= maxW {
+            return CGSize(width: min(maxW, max(c.width, footer + gap + t.width)), height: c.height)
+        }
         return CGSize(width: min(maxW, max(c.width, t.width)), height: c.height + 2 + t.height)
     }
 
@@ -32,7 +37,7 @@ struct TrailingTimeLayout: Layout {
             let c = subviews[0].sizeThatFits(ProposedViewSize(width: b.width, height: nil))
             subviews[0].place(at: b.origin, proposal: ProposedViewSize(width: b.width, height: c.height))
         }
-        subviews[1].place(at: CGPoint(x: b.maxX - t.width, y: b.maxY - t.height), proposal: .unspecified)
+        subviews[1].place(at: CGPoint(x: b.maxX - t.width, y: b.maxY - t.height - (footer > 0 ? 3 : 0)), proposal: .unspecified)
     }
 }
 

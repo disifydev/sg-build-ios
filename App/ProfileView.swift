@@ -64,7 +64,7 @@ struct ProfileView: View {
                 .card().padding(.top, 24)
 
                 VStack(spacing: 0) {
-                    ToggleRow(first: true, icon: "graduationcap.fill", color: Pal.purple, title: "Функции для репетиторов",
+                    ToggleRow(first: true, icon: "graduationcap.fill", color: Pal.purple, title: "Для репетиторов",
                               isOn: Binding(get: { store.tutorOn }, set: { store.setTutor($0) }))
                     ToggleRow(icon: "person.crop.circle.fill", color: Pal.green, title: "Имена из контактов",
                               isOn: Binding(get: { store.contactsOn && store.bookAccess != false }, set: { on in

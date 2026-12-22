@@ -276,7 +276,7 @@ struct ClientView: View {
                         Tile(label: "от нас", value: "\(outs)")
                         Tile(label: "ответ", value: Fmt.duration(avg), valueSize: 19)
                         Tile(label: "в работе", value: "\(days) дн", valueSize: 19)
-                        Tile(label: "оплачено", value: paid > 0 ? Fmt.money(paid, currency: cur) : "—", valueSize: 17, valueColor: Pal.mint)
+                        Tile(label: "оплачено", value: paid > 0 ? Fmt.money(paid, currency: cur) : "—", valueSize: 19, valueColor: Pal.mint)
                     }
                     VStack(spacing: 0) {
                         GroupRow(first: true) { Text("Первым написал(а)").foregroundStyle(Pal.fg2); Spacer(); Text(whoFirst).foregroundStyle(Pal.fg) }

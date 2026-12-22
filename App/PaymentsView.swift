@@ -230,7 +230,7 @@ struct PaymentSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: { Image(icon: "xmark") }
+                    Button { dismiss() } label: { Image(icon: "xmark").foregroundStyle(Pal.fg) }
                 }
             }
         }
@@ -459,7 +459,7 @@ struct InvoiceSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: { Image(icon: "xmark") }
+                    Button { dismiss() } label: { Image(icon: "xmark").foregroundStyle(Pal.fg) }
                 }
             }
             .navigationDestination(isPresented: $billing) { BillingView(inSheet: true) }
@@ -665,7 +665,7 @@ struct NewPaymentSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: { Image(icon: "xmark") }
+                    Button { dismiss() } label: { Image(icon: "xmark").foregroundStyle(Pal.fg) }
                 }
             }
         }
@@ -890,7 +890,7 @@ struct PayMethodSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: { Image(icon: "xmark") }
+                    Button { dismiss() } label: { Image(icon: "xmark").foregroundStyle(Pal.fg) }
                 }
             }
         }
@@ -1006,7 +1006,7 @@ struct ServiceSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: { Image(icon: "xmark") }
+                    Button { dismiss() } label: { Image(icon: "xmark").foregroundStyle(Pal.fg) }
                 }
             }
         }

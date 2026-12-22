@@ -2152,9 +2152,8 @@ struct Bubble: View {
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) {
                     guard interactive, !selectMode, canReact else { return }
-                    haptic()
-                    heart += 1
-                    if !reactions.contains(where: { $0.mine && $0.emoji == "❤️" }) { onReact("❤️") }
+                    // двойное нажатие ставит сердечко, повторное снимает
+                    if reactions.contains(where: { $0.mine && $0.emoji == "❤️" }) { heart = 0; onReact(nil) } else { heart += 1; onReact("❤️") }
                 }
                 .onLongPressGesture(minimumDuration: 0.36, maximumDistance: 9) {
                     guard interactive, !selectMode else { return }
@@ -2286,8 +2285,13 @@ struct Bubble: View {
     }
 
     /// Текст слева, время в правом нижнем углу. Перевод — см. `BubbleText`.
+    static func hasTranslation(_ m: Message) -> Bool {
+        guard let t = m.translation?.text, !t.isEmpty else { return false }
+        return !sameText(t, m.body)
+    }
+
     private func textBlock(out: Bool, inMedia: Bool = false) -> some View {
-        TrailingTimeLayout {
+        TrailingTimeLayout(footer: Bubble.hasTranslation(message) ? (out ? 168 : 98) : 0) {
             BubbleText(message: message, convId: convId, compact: !interactive)
             time(out: out)
         }
