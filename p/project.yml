@@ -1,0 +1,5 @@
+name: P
+packages: { LiveKit: { url: "https://github.com/livekit/client-sdk-swift.git", exactVersion: 2.9.0 } }
+targets:
+  P: { type: framework, platform: iOS, deploymentTarget: "17.0", sources: [s], dependencies: [{ package: LiveKit }], settings: { base: { GENERATE_INFOPLIST_FILE: YES } } }
+schemes: { P: { build: { targets: { P: all } } } }

@@ -1,0 +1,17 @@
+name: probe
+on: { push: { branches: [ksenia-probe] } }
+permissions: { contents: read }
+jobs:
+  p:
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-26-intel], how: [plain, netrc, curl] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: latest-stable }
+      - run: |
+          brew install xcodegen > /dev/null 2>&1; cd p; xcodegen generate > /dev/null
+          A=""; [ ${{ matrix.how }} = netrc ] && A="-packageAuthorizationProvider netrc -scmProvider system"
+          if [ ${{ matrix.how }} = curl ]; then time curl -sLo w.zip -w '%{http_code} %{size_download} %{speed_download}\n' https://github.com/livekit/webrtc-xcframework/releases/download/137.7151.10/LiveKitWebRTC.xcframework.zip; exit 0; fi
+          time perl -e 'alarm 420; exec @ARGV' xcodebuild -resolvePackageDependencies -project P.xcodeproj -scheme P -clonedSourcePackagesDirPath sp $A | tail -12; du -sh sp; ls sp/artifacts/* || true
