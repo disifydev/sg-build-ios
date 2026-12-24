@@ -153,8 +153,11 @@ jobs:
         run: |
           PROFILE=$(cat "$RUNNER_TEMP/p.mobileprovision.name")
           cd src/apps/ios
+          # подпись только у приложения: из командной строки она попала бы и на библиотеки
+          export PROFILE; perl -pi -e 's|^( +)PRODUCT_BUNDLE_IDENTIFIER: ru\.bogdanchikova\.app$|$&\n$1CODE_SIGN_STYLE: Manual\n$1CODE_SIGN_IDENTITY: "Apple Distribution"\n$1PROVISIONING_PROFILE_SPECIFIER: "$ENV{PROFILE}"|' project.yml
+          xcodegen generate > /dev/null
           xcodebuild archive -clonedSourcePackagesDirPath sp -project KsuApp.xcodeproj -scheme KsuApp -configuration "$CONF" -destination 'generic/platform=iOS' -archivePath a.xcarchive \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER="$PROFILE" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" > ../../../out/a.log 2>&1 || {
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" > ../../../out/a.log 2>&1 || {
             echo "архив не собран, ошибок: $(grep -c 'error:' ../../../out/a.log)"; exit 1; }
           cat > e.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
