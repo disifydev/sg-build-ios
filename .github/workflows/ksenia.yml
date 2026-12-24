@@ -52,9 +52,9 @@ jobs:
           (cd src/apps/ios && to 600 xcodebuild test -project KsuApp.xcodeproj -scheme KsuApp -destination "id=$UDID" -derivedDataPath dd CODE_SIGNING_ALLOWED=NO > ../../../out/test.log 2>&1) && echo "тесты прошли" || echo "тесты не прошли"
           xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
           to 120 xcrun simctl install "$UDID" src/apps/ios/dd/Build/Products/Debug-iphonesimulator/KsuApp.app
-          for s in login home courses lives chats profile course lesson search group direct notes diary calendar month event record task cert progress push security about owner queue moderation wake live host ended plan quiz result book; do
+          for s in $(cat src/apps/ci/shots.txt); do
             A="-go $s"; [ $s = login ] && A=""
-            to 40 xcrun simctl launch --terminate-running-process "$UDID" $BUNDLE $A > /dev/null 2>&1 || true; sleep 4
+            to 40 xcrun simctl launch --terminate-running-process "$UDID" $BUNDLE $A > /dev/null 2>&1 || true; sleep 12
             xcrun simctl spawn "$UDID" launchctl list 2> /dev/null | grep -q "UIKitApplication:$BUNDLE" || echo "$s" >> out/crashed.txt
             to 20 xcrun simctl io "$UDID" screenshot out/$s.png > /dev/null 2>&1 || true
           done
