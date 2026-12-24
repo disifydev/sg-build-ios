@@ -1,7 +1,7 @@
 # Сборка iOS приложения Ksenia в открытом disifydev/sg-build-ios: минуты там бесплатные, код закрытый.
 # Исходники приходят и отчёты уходят только зашифрованными, журналы сборки и IPA не публикуются.
 # Запускается пушем в ветку ksenia. Версия для телефона уходит в TestFlight, на проверку в App Store ничего не уходит.
-# Данные в сборке выдуманные (флаг DEMO).
+# Данные в сборке выдуманные (флаг DEMO). С пометкой [live] в сообщении версия для телефона ходит на настоящий сервер.
 name: Ksenia iOS
 on:
   push:
@@ -50,6 +50,7 @@ jobs:
           to() { perl -e 'alarm shift; exec @ARGV' "$@"; }
           xcrun simctl boot "$UDID"; to 300 xcrun simctl bootstatus "$UDID" -b > /dev/null
           (cd src/apps/ios && to 1500 xcodebuild test -project KsuApp.xcodeproj -scheme KsuApp -destination "id=$UDID" -derivedDataPath dd CODE_SIGNING_ALLOWED=NO > ../../../out/test.log 2>&1) && echo "тесты прошли" || echo "тесты не прошли"
+          cp /tmp/ksu-real/*.png out/ 2> /dev/null || true
           xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
           to 120 xcrun simctl install "$UDID" src/apps/ios/dd/Build/Products/Debug-iphonesimulator/KsuApp.app
           for s in $(cat src/apps/ci/shots.txt); do
@@ -92,6 +93,7 @@ jobs:
     runs-on: macos-26-intel
     timeout-minutes: 60
     env:
+      CONF: ${{ contains(github.event.head_commit.message, '[live]') && 'Live' || 'Release' }}
       DEVELOPMENT_TEAM: ${{ secrets.DEVELOPMENT_TEAM }}
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -143,7 +145,7 @@ jobs:
           brew install xcodegen > /dev/null 2>&1
           PROFILE=$(cat "$RUNNER_TEMP/p.mobileprovision.name")
           cd src/apps/ios && xcodegen generate > /dev/null
-          xcodebuild archive -project KsuApp.xcodeproj -scheme KsuApp -configuration Release -destination 'generic/platform=iOS' -archivePath a.xcarchive \
+          xcodebuild archive -project KsuApp.xcodeproj -scheme KsuApp -configuration "$CONF" -destination 'generic/platform=iOS' -archivePath a.xcarchive \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER="$PROFILE" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" > ../../../out/a.log 2>&1 || {
             echo "архив не собран, ошибок: $(grep -c 'error:' ../../../out/a.log)"; exit 1; }
           cat > e.plist <<PLIST
@@ -158,7 +160,7 @@ jobs:
           xcodebuild -exportArchive -archivePath a.xcarchive -exportOptionsPlist e.plist -exportPath ipa > ../../../out/e.log 2>&1 || { echo "экспорт не удался"; exit 1; }
           F=$(/usr/libexec/PlistBuddy -c "Print :UIDeviceFamily" a.xcarchive/Products/Applications/KsuApp.app/Info.plist | tr -dc '0-9')
           [ "$F" = 1 ] || { echo "собрано не только для iPhone: $F"; exit 1; }
-          echo "подписано, сборка $GITHUB_RUN_NUMBER, только iPhone"
+          echo "подписано, сборка $GITHUB_RUN_NUMBER, $CONF, только iPhone"
       - name: Загрузка в TestFlight
         if: env.APP == '1'
         run: |
