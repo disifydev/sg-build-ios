@@ -1,0 +1,65 @@
+# Добавляет владелицу аккаунта в тестеры TestFlight приложения Ksenia. Запускается пушем в ветку ksenia-tester
+# открытого disifydev/sg-build-ios. В журнал имена и почты не попадают.
+name: Ksenia tester
+on:
+  push:
+    branches: [ksenia-tester]
+permissions:
+  contents: write
+jobs:
+  tester:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Одноразовый ключ рождается здесь и раннер не покидает. Наружу уходит только открытая половина,
+      # исходники приходят зашифрованными под неё (apps/ci/send.sh). Обе ветки удаляются сразу после получения.
+      - name: Код
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          umask 077; W="$RUNNER_TEMP/x"; mkdir -p "$W/pub"; cd "$W"
+          URL="https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git"; ID="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          openssl genrsa -out priv.pem 3072 2> /dev/null; openssl rsa -in priv.pem -pubout -out pub/pub.pem 2> /dev/null
+          cd pub; git init -q -b k; git add .; git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm key
+          git push -q "$URL" "k:ksenia-key-$ID"; cd ..
+          for i in $(seq 1 90); do git clone -q --depth 1 --branch "ksenia-src-$ID" "$URL" src 2> /dev/null && break; sleep 10; done
+          git -C pub push -q "$URL" --delete "ksenia-key-$ID" || true
+          [ -d src ] || { echo "исходники не пришли"; exit 1; }
+          git -C pub push -q "$URL" --delete "ksenia-src-$ID" || true
+          openssl pkeyutl -decrypt -inkey priv.pem -in src/key.bin -out aes
+          mkdir -p "$GITHUB_WORKSPACE/src"
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass file:aes -in src/src.bin | tar xz -C "$GITHUB_WORKSPACE/src"
+          rm -f priv.pem aes; mkdir -p "$GITHUB_WORKSPACE/out"; echo "код получен"
+      - name: Тестер
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/v"; "$RUNNER_TEMP/v/bin/pip" install -q "pyjwt[crypto]"
+          "$RUNNER_TEMP/v/bin/python" src/apps/ci/apple.py tester out/admins.json
+      - name: Зашифрованный отчёт
+        if: always()
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          [ -d out ] || exit 0
+          umask 077; W="$RUNNER_TEMP/r"; mkdir -p "$W/b"
+          cat > "$W/pub.pem" <<'KEY'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAsjvf//UD3JTcbKWiXDai
+          8kORZcWH/UUurl01Y3g57zMjZQcEkPFnvAyJeHu8YLEgcv/uL1a9hPUAIyg0BYwc
+          kQEYuvtysoR6GQpVS6M5Nu20NCxuny4rjzC2h1tIbKkZ2ZtIJFrCKxYuCKf9KqkA
+          1RcoRy8cr9NOwoNmFVwe4as2Oifo0172G3r4rLJkVFCZ6y71XmKPqkIIIYQJm4yt
+          xQfCdyuAcsN0nFjEX3y8UwxQ59bCpbaHFyVxuCogM7/idgz6wO4Aa+UDrFRwP8G8
+          1RoYlQ5Ws7eAMYIjkrwWwDhI1GLU1+pwtb5E/VxNUUkl8GN5i6FD9+WBIz1GjHtC
+          HRwKoDU+VGdjO2DDW8Hsg32QUbh8mF5Y1vQZkvaqpUu+5j7ujaJSpYMRPDNjowt3
+          K0l4Zy6rsJLMort4UKE2Ep6pc0xLnbB+FzC86nF4EcRAHf4oFU1b1lpovpD2tsXU
+          7fDFCQOnLSQhH/BRWQ1rQBI9esJOoMmDUoTVDMuUeX6XAgMBAAE=
+          -----END PUBLIC KEY-----
+          KEY
+          openssl rand -hex 32 > "$W/k"
+          tar cz out | openssl enc -aes-256-cbc -pbkdf2 -pass "file:$W/k" -out "$W/b/report.bin"
+          openssl pkeyutl -encrypt -pubin -inkey "$W/pub.pem" -in "$W/k" -out "$W/b/key.bin"; rm "$W/k"
+          cd "$W/b"; git init -q -b r; git add .; git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm report
+          git push -q -f "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" "r:ksenia-report-$GITHUB_JOB"
