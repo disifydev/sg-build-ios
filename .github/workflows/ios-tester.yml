@@ -1,4 +1,4 @@
-# Добавляет владелицу аккаунта в тестеры TestFlight приложения Ksenia. Запускается пушем в ветку ksenia-tester
+# Добавляет одного администратора в тестеры TestFlight приложения Ksenia. Запускается пушем в ветку ksenia-tester
 # открытого disifydev/sg-build-ios. В журнал имена и почты не попадают.
 name: Ksenia tester
 on:
