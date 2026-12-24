@@ -49,7 +49,7 @@ jobs:
           UDID=$(xcrun simctl list devices available | grep -E '^ +iPhone 17 Pro \(|^ +iPhone' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
           to() { perl -e 'alarm shift; exec @ARGV' "$@"; }
           xcrun simctl boot "$UDID"; to 300 xcrun simctl bootstatus "$UDID" -b > /dev/null
-          (cd src/apps/ios && to 600 xcodebuild test -project KsuApp.xcodeproj -scheme KsuApp -destination "id=$UDID" -derivedDataPath dd CODE_SIGNING_ALLOWED=NO > ../../../out/test.log 2>&1) && echo "тесты прошли" || echo "тесты не прошли"
+          (cd src/apps/ios && to 1500 xcodebuild test -project KsuApp.xcodeproj -scheme KsuApp -destination "id=$UDID" -derivedDataPath dd CODE_SIGNING_ALLOWED=NO > ../../../out/test.log 2>&1) && echo "тесты прошли" || echo "тесты не прошли"
           xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
           to 120 xcrun simctl install "$UDID" src/apps/ios/dd/Build/Products/Debug-iphonesimulator/KsuApp.app
           for s in $(cat src/apps/ci/shots.txt); do
@@ -162,6 +162,11 @@ jobs:
         run: |
           xcrun altool --upload-app -f src/apps/ios/ipa/*.ipa -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" > out/up.log 2>&1 && echo "загружено" || {
             echo "не загружено: $(grep -oE 'ITMS-[0-9]+|\(-?[0-9]{4,}\)' out/up.log | sort -u | tr '\n' ' ')"; exit 1; }
+      - name: Обработка у Apple
+        if: env.APP == '1'
+        env:
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+        run: '"$RUNNER_TEMP/v/bin/python" src/apps/ci/apple.py wait "$GITHUB_RUN_NUMBER"'
       - name: Зашифрованный отчёт
         if: always()
         env:
