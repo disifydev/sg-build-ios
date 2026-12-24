@@ -40,13 +40,7 @@ jobs:
       # на медленной машине загрузка пакетов зависала на час: ограничиваем и повторяем
       - name: Библиотеки
         run: |
-          brew install xcodegen > /dev/null 2>&1
-          cd src/apps/ios && DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM:-}" xcodegen generate > /dev/null
-          for i in 1 2 3; do
-            perl -e 'alarm 420; exec @ARGV' xcodebuild -resolvePackageDependencies -project KsuApp.xcodeproj -scheme KsuApp -clonedSourcePackagesDirPath sp > ../../../out/deps.log 2>&1 && { echo "библиотеки загружены"; exit 0; }
-            rm -rf sp
-          done
-          echo "библиотеки не загрузились"; exit 1
+          cd src/apps/ios && bash ../ci/deps.sh "$GITHUB_WORKSPACE/out/deps.log"
       - name: Сборка
         run: |
           cd src/apps/ios
@@ -55,7 +49,9 @@ jobs:
             echo "ошибок: $(grep -c 'error:' ../../../out/build.log)"; exit 1; }
       - name: Тесты и снимки
         run: |
-          UDID=$(xcrun simctl list devices available | grep -E '^ +iPhone 17 Pro \(|^ +iPhone' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          # большой экран: снимки для App Store нужны 1320 × 2868
+          pick() { xcrun simctl list devices available | grep -E "$1" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/'; }
+          UDID=$(pick '^ +iPhone 17 Pro Max \('); [ -n "$UDID" ] || UDID=$(pick '^ +iPhone')
           to() { perl -e 'alarm shift; exec @ARGV' "$@"; }
           xcrun simctl boot "$UDID"; to 300 xcrun simctl bootstatus "$UDID" -b > /dev/null
           (cd src/apps/ios && to 1500 xcodebuild test -clonedSourcePackagesDirPath sp -project KsuApp.xcodeproj -scheme KsuApp -destination "id=$UDID" -derivedDataPath dd CODE_SIGNING_ALLOWED=NO > ../../../out/test.log 2>&1) && echo "тесты прошли" || echo "тесты не прошли"
@@ -152,13 +148,7 @@ jobs:
       # на медленной машине загрузка пакетов зависала на час: ограничиваем и повторяем
       - name: Библиотеки
         run: |
-          brew install xcodegen > /dev/null 2>&1
-          cd src/apps/ios && DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM:-}" xcodegen generate > /dev/null
-          for i in 1 2 3; do
-            perl -e 'alarm 420; exec @ARGV' xcodebuild -resolvePackageDependencies -project KsuApp.xcodeproj -scheme KsuApp -clonedSourcePackagesDirPath sp > ../../../out/deps.log 2>&1 && { echo "библиотеки загружены"; exit 0; }
-            rm -rf sp
-          done
-          echo "библиотеки не загрузились"; exit 1
+          cd src/apps/ios && bash ../ci/deps.sh "$GITHUB_WORKSPACE/out/deps.log"
       - name: Архив и подпись
         run: |
           PROFILE=$(cat "$RUNNER_TEMP/p.mobileprovision.name")
