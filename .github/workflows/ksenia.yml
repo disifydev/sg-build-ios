@@ -56,7 +56,9 @@ jobs:
             A="-go $s"; [ $s = login ] && A=""
             to 40 xcrun simctl launch --terminate-running-process "$UDID" $BUNDLE $A > /dev/null 2>&1 || true; sleep 12
             xcrun simctl spawn "$UDID" launchctl list 2> /dev/null | grep -q "UIKitApplication:$BUNDLE" || echo "$s" >> out/crashed.txt
-            to 20 xcrun simctl io "$UDID" screenshot out/$s.png > /dev/null 2>&1 || true
+            to 60 xcrun simctl io "$UDID" screenshot out/$s.png > /dev/null 2>&1 || true
+            # чем занято приложение: видно, если экран завис
+            to 40 sample KsuApp 2 -file out/$s.txt > /dev/null 2>&1 || true
           done
           cat out/crashed.txt 2>/dev/null || true
           echo "снимков: $(ls out/*.png | wc -l), падений: $(cat out/crashed.txt 2>/dev/null | wc -l)"
