@@ -37,11 +37,20 @@ jobs:
           rm -f priv.pem aes; mkdir -p "$GITHUB_WORKSPACE/out"; echo "код получен"
       - uses: maxim-lobanov/setup-xcode@v1
         with: { xcode-version: latest-stable }
-      - name: Сборка
+      # на медленной машине загрузка пакетов зависала на час: ограничиваем и повторяем
+      - name: Библиотеки
         run: |
           brew install xcodegen > /dev/null 2>&1
-          cd src/apps/ios && DEVELOPMENT_TEAM="" xcodegen generate > /dev/null
-          xcodebuild build -project KsuApp.xcodeproj -scheme KsuApp -configuration Debug -destination 'generic/platform=iOS Simulator' \
+          cd src/apps/ios && DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM:-}" xcodegen generate > /dev/null
+          for i in 1 2 3; do
+            perl -e 'alarm 420; exec @ARGV' xcodebuild -resolvePackageDependencies -project KsuApp.xcodeproj -scheme KsuApp -clonedSourcePackagesDirPath sp > ../../../out/deps.log 2>&1 && { echo "библиотеки загружены"; exit 0; }
+            rm -rf sp
+          done
+          echo "библиотеки не загрузились"; exit 1
+      - name: Сборка
+        run: |
+          cd src/apps/ios
+          xcodebuild build -clonedSourcePackagesDirPath sp -project KsuApp.xcodeproj -scheme KsuApp -configuration Debug -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath dd CODE_SIGNING_ALLOWED=NO ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES > ../../../out/build.log 2>&1 && echo "собрано" || {
             echo "ошибок: $(grep -c 'error:' ../../../out/build.log)"; exit 1; }
       - name: Тесты и снимки
@@ -49,7 +58,7 @@ jobs:
           UDID=$(xcrun simctl list devices available | grep -E '^ +iPhone 17 Pro \(|^ +iPhone' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
           to() { perl -e 'alarm shift; exec @ARGV' "$@"; }
           xcrun simctl boot "$UDID"; to 300 xcrun simctl bootstatus "$UDID" -b > /dev/null
-          (cd src/apps/ios && to 1500 xcodebuild test -project KsuApp.xcodeproj -scheme KsuApp -destination "id=$UDID" -derivedDataPath dd CODE_SIGNING_ALLOWED=NO > ../../../out/test.log 2>&1) && echo "тесты прошли" || echo "тесты не прошли"
+          (cd src/apps/ios && to 1500 xcodebuild test -clonedSourcePackagesDirPath sp -project KsuApp.xcodeproj -scheme KsuApp -destination "id=$UDID" -derivedDataPath dd CODE_SIGNING_ALLOWED=NO > ../../../out/test.log 2>&1) && echo "тесты прошли" || echo "тесты не прошли"
           cp /tmp/ksu-real/*.png out/ 2> /dev/null || true
           xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
           to 120 xcrun simctl install "$UDID" src/apps/ios/dd/Build/Products/Debug-iphonesimulator/KsuApp.app
@@ -140,12 +149,21 @@ jobs:
           echo "$ASC_KEY_CONTENT" | base64 --decode > "$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8"
       - uses: maxim-lobanov/setup-xcode@v1
         with: { xcode-version: latest-stable }
-      - name: Архив и подпись
+      # на медленной машине загрузка пакетов зависала на час: ограничиваем и повторяем
+      - name: Библиотеки
         run: |
           brew install xcodegen > /dev/null 2>&1
+          cd src/apps/ios && DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM:-}" xcodegen generate > /dev/null
+          for i in 1 2 3; do
+            perl -e 'alarm 420; exec @ARGV' xcodebuild -resolvePackageDependencies -project KsuApp.xcodeproj -scheme KsuApp -clonedSourcePackagesDirPath sp > ../../../out/deps.log 2>&1 && { echo "библиотеки загружены"; exit 0; }
+            rm -rf sp
+          done
+          echo "библиотеки не загрузились"; exit 1
+      - name: Архив и подпись
+        run: |
           PROFILE=$(cat "$RUNNER_TEMP/p.mobileprovision.name")
-          cd src/apps/ios && xcodegen generate > /dev/null
-          xcodebuild archive -project KsuApp.xcodeproj -scheme KsuApp -configuration "$CONF" -destination 'generic/platform=iOS' -archivePath a.xcarchive \
+          cd src/apps/ios
+          xcodebuild archive -clonedSourcePackagesDirPath sp -project KsuApp.xcodeproj -scheme KsuApp -configuration "$CONF" -destination 'generic/platform=iOS' -archivePath a.xcarchive \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER="$PROFILE" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" > ../../../out/a.log 2>&1 || {
             echo "архив не собран, ошибок: $(grep -c 'error:' ../../../out/a.log)"; exit 1; }
           cat > e.plist <<PLIST
