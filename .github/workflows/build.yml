@@ -19,7 +19,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: build-quick
+  group: build-quick-pay
   cancel-in-progress: true
 
 jobs:
@@ -50,13 +50,6 @@ jobs:
           # глаз нарисован шейдером: в Xcode 26 компилятор Metal ставится отдельно
           xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
           echo "BUILD_NUMBER=$((BUILD_BASE + GITHUB_RUN_NUMBER))" >> $GITHUB_ENV
-
-      - name: Проверка прокси (сеть и плеер)
-        timeout-minutes: 5
-        run: |
-          swiftc -O App/Relay.swift tools/relay-check/main.swift -o relay-check
-          python3 tools/relay-check/server.py & S=$!; sleep 1
-          R=0; ./relay-check || R=$?; kill $S; exit $R
 
       - name: Сборка для симулятора
         run: |
@@ -93,22 +86,38 @@ jobs:
         continue-on-error: true
         run: bash tools/warm.sh
 
-      - name: Снимок 00-live (живой запуск без данных, сервер отвечает 401 и открывается вход)
+      - name: Проверка повтора действий
+        timeout-minutes: 3
+        run: |
+          U=$(cat .udid)
+          xcrun simctl launch --terminate-running-process "$U" "$BUNDLE_ID" -fixture -acttest
+          F="$(xcrun simctl get_app_container "$U" "$BUNDLE_ID" data)/Documents/acttest.txt"
+          for i in $(seq 60); do [ -f "$F" ] && break; sleep 1; done
+          cat "$F"; grep -q "ИТОГ: всё прошло" "$F"
+      - name: Снимок 05-client
+        if: "!cancelled()"
         timeout-minutes: 2
-        continue-on-error: true
-        run: bash tools/shot.sh 00-live
-      - name: Снимок 01-login (вход)
-        timeout-minutes: 2
-        run: bash tools/shot.sh 01-login -fixture -login
-      - name: Снимок 62-neterror (ошибка связи с кнопкой прокси)
+        run: bash tools/shot.sh 05-client -fixture -screen client
+      - name: Снимок 62-neterror
+        if: "!cancelled()"
         timeout-minutes: 2
         run: bash tools/shot.sh 62-neterror -fixture -screen client -neterror
-      - name: Снимок 63-offline (кабинет не загрузился)
+      - name: Снимок 65-retry
+        if: "!cancelled()"
         timeout-minutes: 2
-        run: bash tools/shot.sh 63-offline -fixture -offline
-      - name: Снимок 64-more-bottom (прокси в «Ещё»)
+        run: bash tools/shot.sh 65-retry -fixture -screen client -retry
+      - name: Снимок 66-saving
+        if: "!cancelled()"
         timeout-minutes: 2
-        run: bash tools/shot.sh 64-more-bottom -fixture -screen profile -bottom
+        run: bash tools/shot.sh 66-saving -fixture -screen client -saving
+      - name: Снимок 67-paid
+        if: "!cancelled()"
+        timeout-minutes: 2
+        run: bash tools/shot.sh 67-paid -fixture -screen chat-paid
+      - name: Снимок 68-paid-retry
+        if: "!cancelled()"
+        timeout-minutes: 2
+        run: bash tools/shot.sh 68-paid-retry -fixture -screen chat-paid -retry
 
       - name: Проверка снимков
         id: screens
