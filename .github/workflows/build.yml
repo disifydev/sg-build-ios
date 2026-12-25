@@ -54,9 +54,9 @@ jobs:
       - name: Проверка прокси (сеть и плеер)
         timeout-minutes: 5
         run: |
-          swiftc -O App/Relay.swift tools/relay-check/main.swift -o relay-check 2>&1 | grep -E "error" ; [ -x relay-check ]
+          swiftc -O App/Relay.swift tools/relay-check/main.swift -o relay-check
           python3 tools/relay-check/server.py & S=$!; sleep 1
-          ./relay-check; R=$?; kill $S; exit $R
+          R=0; ./relay-check || R=$?; kill $S; exit $R
 
       - name: Сборка для симулятора
         run: |
