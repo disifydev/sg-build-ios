@@ -11,7 +11,7 @@ permissions:
 jobs:
   shots:
     if: "!contains(github.event.head_commit.message, '[phone]')"
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 90
     env:
       BUNDLE: ru.bogdanchikova.app
@@ -59,7 +59,7 @@ jobs:
           xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
           to 120 xcrun simctl install "$UDID" src/apps/ios/dd/Build/Products/Debug-iphonesimulator/KsuApp.app
           for s in $(cat src/apps/ci/shots.txt); do
-            A="-go $s"; [ $s = login ] && A=""
+            A="-go ${s%~*}"; [ $s = login ] && A=""
             to 40 xcrun simctl launch --terminate-running-process "$UDID" $BUNDLE $A > /dev/null 2>&1 || true; sleep 12
             xcrun simctl spawn "$UDID" launchctl list 2> /dev/null | grep -q "UIKitApplication:$BUNDLE" || echo "$s" >> out/crashed.txt
             to 60 xcrun simctl io "$UDID" screenshot out/$s.png > /dev/null 2>&1 || true
@@ -95,7 +95,7 @@ jobs:
           git push -q -f "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" "r:ksenia-report-$GITHUB_JOB"
   phone:
     if: "!contains(github.event.head_commit.message, '[shots]')"
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       CONF: ${{ contains(github.event.head_commit.message, '[live]') && 'Live' || 'Release' }}
