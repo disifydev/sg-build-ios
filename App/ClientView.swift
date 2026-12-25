@@ -20,6 +20,7 @@ struct ClientView: View {
     @State private var newCollection: String?   // "class" / "group" — поле ввода нового класса или группы
     @State private var collectionName = ""
     @State private var blockAsk = false
+    @State private var paying = false
 
     enum ClientSheet: String, Identifiable {
         case write, call, remind, folder, label
@@ -225,7 +226,7 @@ struct ClientView: View {
                         action("bubble.left", "Написать") { sheet = .write }
                         action("phone", "Позвонить") { sheet = .call }
                         action("bell", "Напомнить") { sheet = .remind }
-                        action("creditcard", "Оплатил") { markPaid(c) }
+                        action("creditcard", paying ? "Записываю…" : "Оплатил", busy: paying) { markPaid(c) }
                     }
                     .padding(.top, 18)
 
@@ -500,11 +501,10 @@ struct ClientView: View {
         }
     }
 
-    private func action(_ icon: String, _ title: String, _ run: @escaping () -> Void) -> some View {
+    private func action(_ icon: String, _ title: String, busy: Bool = false, _ run: @escaping () -> Void) -> some View {
         Button(action: { haptic(); run() }) {
             VStack(spacing: 6) {
-                Image(icon: icon)
-                    .font(.system(size: 21))
+                Group { if busy { ProgressView() } else { Image(icon: icon).font(.system(size: 21)) } }
                     .foregroundStyle(Pal.fg)
                     .frame(width: 54, height: 54)
                     .glass(.light, in: Circle(), interactive: true)
@@ -516,6 +516,7 @@ struct ClientView: View {
     }
 
     private func markPaid(_ c: Contact) {
+        guard !paying else { return }
         guard amount > 0 else {
             store.show("Сначала впиши сумму сделки", ok: false)
             focus = .amount
@@ -525,7 +526,10 @@ struct ClientView: View {
         var body: [String: Any] = ["type": "pay", "contactId": c.id, "productId": NSNull(), "amount": amount]
         if let promised { body["dealId"] = promised.id }
         let a = amount
+        focus = nil
+        paying = true
         Task {
+            defer { paying = false }
             if await store.perform([body], contactId: c.id, ok: "Оплата \(Fmt.money(Double(a), currency: store.state.workspace?.currency)) — в «Оплатил»") {
                 store.dealDraft[c.id] = nil
                 amountText = ""

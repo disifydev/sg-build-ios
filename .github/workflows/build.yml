@@ -93,6 +93,14 @@ jobs:
         continue-on-error: true
         run: bash tools/warm.sh
 
+      - name: Проверка повтора действий
+        timeout-minutes: 3
+        run: |
+          U=$(cat .udid)
+          xcrun simctl launch --terminate-running-process "$U" "$BUNDLE_ID" -fixture -acttest
+          F="$(xcrun simctl get_app_container "$U" "$BUNDLE_ID" data)/Documents/acttest.txt"
+          for i in $(seq 60); do [ -f "$F" ] && break; sleep 1; done
+          cat "$F"; grep -q "ИТОГ: всё прошло" "$F"
       - name: Снимок 00-live (живой запуск без данных, сервер отвечает 401 и открывается вход)
         timeout-minutes: 2
         continue-on-error: true
@@ -291,6 +299,19 @@ jobs:
       - name: Снимок 64-more-bottom (прокси в «Ещё»)
         timeout-minutes: 2
         run: bash tools/shot.sh 64-more-bottom -fixture -screen profile -bottom
+
+      - name: Снимок 65-retry
+        timeout-minutes: 2
+        run: bash tools/shot.sh 65-retry -fixture -screen client -retry
+      - name: Снимок 66-saving
+        timeout-minutes: 2
+        run: bash tools/shot.sh 66-saving -fixture -screen client -saving
+      - name: Снимок 67-paid
+        timeout-minutes: 2
+        run: bash tools/shot.sh 67-paid -fixture -screen chat-paid
+      - name: Снимок 68-paid-retry
+        timeout-minutes: 2
+        run: bash tools/shot.sh 68-paid-retry -fixture -screen chat-paid -retry
 
       # промо-кадры App Store не должны мешать загрузке в TestFlight: если зависнут, идём дальше
       - name: Снимки для App Store (6.9 дюйма)

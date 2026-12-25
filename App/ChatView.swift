@@ -2028,6 +2028,8 @@ struct ChatView: View {
         case "chat-sched":
             draft = "Напоминаю про занятие завтра в 10:00"
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { sheet = .schedule }
+        case "chat-paid":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { sheet = .paid }
         case "chat-scheduled":
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { sheet = .scheduled }
         case "chat-pin":

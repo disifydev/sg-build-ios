@@ -213,7 +213,23 @@ struct ToastView: View {
     var body: some View {
         VStack {
             Spacer()
-            if let t = store.toast {
+            if store.retryAsk, !store.locked {
+                RetryPanel()
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 96)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if store.saving, !store.locked {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Сохраняю…").font(Typo.body(14, .medium)).foregroundStyle(Pal.fg)
+                }
+                .padding(.horizontal, 18).frame(height: 44)
+                .background(Capsule().fill(Pal.card).shadow(color: .black.opacity(0.16), radius: 22, y: 8))
+                .padding(.bottom, 96)
+                .transition(.opacity)
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("saving")
+            } else if let t = store.toast {
                 HStack(spacing: 8) {
                     Image(icon: t.ok ? "checkmark" : "xmark")
                         .font(.system(size: 15, weight: .bold))
@@ -246,7 +262,52 @@ struct ToastView: View {
                 .onTapGesture { withAnimation { store.toast = nil } }
             }
         }
-        .allowsHitTesting(store.toast != nil && !store.locked)
+        .allowsHitTesting((store.toast != nil || store.retryAsk) && !store.locked)
+    }
+}
+
+/// «Не сохранилось, нет связи»: нажатие не потеряно, его можно повторить. Висит, пока человек не ответит.
+/// Показывается и поверх открытого листа: раньше ошибка пряталась под ним.
+struct RetryPanel: View {
+    @Environment(Store.self) private var store
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(icon: "wifi.exclamationmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(Pal.danger)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Не сохранилось, нет связи").font(Typo.body(16, .semibold)).foregroundStyle(Pal.fg)
+                    Text(store.relayOn ? "Прокси включён. Повтори или попробуй без него." : "Повтори или включи прокси: связь пойдёт другим путём.")
+                        .font(Typo.body(13)).foregroundStyle(Pal.fg2).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Button { store.answerRetry(false) } label: {
+                    Image(icon: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Pal.fg3).frame(width: 32, height: 32).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Не сохранять")
+                .accessibilityIdentifier("retry-close")
+            }
+            HStack(spacing: 8) {
+                Button { haptic(); store.answerRetry(true) } label: {
+                    Text("Повторить").font(Typo.body(15, .semibold)).frame(maxWidth: .infinity).frame(height: 44).primaryFill(15)
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityIdentifier("retry-again")
+                Button { haptic(); store.retryWithRelay() } label: {
+                    Text(store.relayOn ? "Выключить прокси" : "Включить прокси").font(Typo.body(15, .semibold)).foregroundStyle(Pal.fg)
+                        .lineLimit(1).minimumScaleFactor(0.85)
+                        .frame(maxWidth: .infinity).frame(height: 44)
+                        .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Pal.fill))
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityIdentifier("retry-relay")
+            }
+        }
+        .padding(16)
+        .background {
+            RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Pal.card)
+                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Pal.line, lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.16), radius: 22, y: 8)
+        }
     }
 }
 

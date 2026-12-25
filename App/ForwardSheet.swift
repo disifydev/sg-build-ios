@@ -86,6 +86,7 @@ struct ForwardSheet: View {
         }
         .animation(Springs.ios, value: picked.isEmpty)
         .presentationDetents([.medium, .large])
+        .sheetNotices()
         .presentationDragIndicator(.hidden)
         .presentationCornerRadius(38)
         .presentationBackground(.regularMaterial)

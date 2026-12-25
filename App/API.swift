@@ -7,7 +7,10 @@ enum API {
     static let origin = URL(string: "https://sguardo.ru")!
     static let basePath = ""
 
-    private static let sessionBox = SessionBox {
+    private static let sessionBox = SessionBox { makeSession() }
+
+    /// Обычная сессия запросов. Повтор после обрыва идёт в новой: старое соединение может висеть ещё долго.
+    static func makeSession() -> URLSession {
         let c = URLSessionConfiguration.default
         c.httpCookieStorage = HTTPCookieStorage.shared
         c.httpCookieAcceptPolicy = .always
@@ -16,6 +19,9 @@ enum API {
         c.timeoutIntervalForRequest = 30
         c.waitsForConnectivity = false
         Relay.apply(to: c)
+        #if DEBUG
+        if FakeNet.on { c.protocolClasses = [FakeNet.self]; c.proxyConfigurations = [] }
+        #endif
         return URLSession(configuration: c)
     }
 
@@ -30,6 +36,9 @@ enum API {
         c.timeoutIntervalForResource = 24 * 3600
         c.waitsForConnectivity = false
         Relay.apply(to: c)
+        #if DEBUG
+        if FakeNet.on { c.protocolClasses = [FakeNet.self]; c.proxyConfigurations = [] }
+        #endif
         return URLSession(configuration: c)
     }
 
@@ -92,7 +101,7 @@ enum API {
 
     @discardableResult
     static func send(_ method: String, _ path: String, json: [String: Any]? = nil, query: [URLQueryItem] = [],
-                     headers: [String: String] = [:], timeout: TimeInterval? = nil) async throws -> (Data, HTTPURLResponse) {
+                     headers: [String: String] = [:], timeout: TimeInterval? = nil, via: URLSession? = nil) async throws -> (Data, HTTPURLResponse) {
         var req = URLRequest(url: url(path, query: query))
         if let timeout { req.timeoutInterval = timeout }
         req.httpMethod = method
@@ -103,7 +112,7 @@ enum API {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: json)
         }
-        let (data, resp) = try await session.data(for: req)
+        let (data, resp) = try await (via ?? session).data(for: req)
         guard let http = resp as? HTTPURLResponse else { throw APIError(status: 0, message: "Нет ответа от сервера") }
         if http.statusCode >= 400 { throw APIError(status: http.statusCode, message: errorText(data, status: http.statusCode), body: data) }
         return (data, http)

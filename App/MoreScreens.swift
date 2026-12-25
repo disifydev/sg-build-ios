@@ -288,6 +288,7 @@ struct TemplateEditSheet: View {
             }
         }
         .presentationDetents([.large])
+        .sheetNotices()
         .onAppear { if let t = template { title = t.title; text = t.text } }
     }
 

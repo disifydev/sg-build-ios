@@ -235,6 +235,7 @@ struct PaymentSheet: View {
             }
         }
         .presentationDetents([.large])
+        .sheetNotices()
         .presentationDragIndicator(.visible)
     }
 
@@ -465,6 +466,7 @@ struct InvoiceSheet: View {
             .navigationDestination(isPresented: $billing) { BillingView(inSheet: true) }
         }
         .presentationDetents([.large])
+        .sheetNotices()
         .presentationDragIndicator(.visible)
     }
 
@@ -670,6 +672,7 @@ struct NewPaymentSheet: View {
             }
         }
         .presentationDetents([.large])
+        .sheetNotices()
         .presentationDragIndicator(.visible)
         .onAppear {
             if let d = editing {
@@ -895,6 +898,7 @@ struct PayMethodSheet: View {
             }
         }
         .presentationDetents([.large])
+        .sheetNotices()
         .presentationDragIndicator(.visible)
         .onAppear {
             if let m = editing { kind = m.kind; data = m.data; name = m.name; isDefault = m.isDefault }
@@ -1011,6 +1015,7 @@ struct ServiceSheet: View {
             }
         }
         .presentationDetents([.large])
+        .sheetNotices()
         .presentationDragIndicator(.visible)
         .onAppear {
             if let p = editing {

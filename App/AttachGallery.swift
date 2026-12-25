@@ -109,6 +109,7 @@ struct AttachGallerySheet: View {
             bottomBar
         }
         .presentationDetents([.fraction(0.64), .large])
+        .sheetNotices()
         .presentationDragIndicator(.hidden)
         .presentationCornerRadius(38)
         .presentationBackground(.regularMaterial)

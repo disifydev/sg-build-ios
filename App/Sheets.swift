@@ -67,7 +67,13 @@ struct PaidSheet: View {
                 .padding(.top, 6)
             }
             Button { save() } label: {
-                Text(amount > 0 ? "Оплатил · " + Fmt.money(Double(amount), currency: cur) : "Оплатил")
+                Group {
+                    if busy {
+                        HStack(spacing: 8) { ProgressView().tint(Pal.onAcc).controlSize(.small); Text("Записываю…") }
+                    } else {
+                        Text(amount > 0 ? "Оплатил · " + Fmt.money(Double(amount), currency: cur) : "Оплатил")
+                    }
+                }
                     .font(Typo.body(17, .semibold)).frame(maxWidth: .infinity).frame(height: 52).primaryFill(18)
             }
             .buttonStyle(PressStyle())
