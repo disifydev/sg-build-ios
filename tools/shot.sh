@@ -16,6 +16,8 @@ for theme in light dark; do
   alive() { to 10 xcrun simctl spawn "$UDID" launchctl list 2>/dev/null | grep -q "UIKitApplication:$BUNDLE_ID"; }
   if alive || { sleep 3; alive; }; then
     to 15 xcrun simctl io "$UDID" screenshot "shots/$name-$theme.png" >/dev/null 2>&1
+    # симулятор не успел отдать картинку (0 байт): приложение живо, снимаем ещё раз
+    [ -s "shots/$name-$theme.png" ] || { sleep 5; to 30 xcrun simctl io "$UDID" screenshot "shots/$name-$theme.png" >/dev/null 2>&1; }
     echo "ok   $name-$theme ($(( $(date +%s) - t0 )) с)"
     echo 0 > .simfail
   else
