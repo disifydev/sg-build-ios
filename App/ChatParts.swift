@@ -586,7 +586,7 @@ struct InlineVideo: UIViewRepresentable {
         let v = PlayerView()
         v.isUserInteractionEnabled = false
         v.backgroundColor = .clear
-        let item = AVPlayerItem(asset: AVURLAsset(url: url, options: API.assetOptions(for: url)))
+        let item = AVPlayerItem(asset: API.asset(url))
         item.preferredForwardBufferDuration = 3
         let q = AVQueuePlayer()
         q.isMuted = true

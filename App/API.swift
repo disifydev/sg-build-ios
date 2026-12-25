@@ -7,7 +7,7 @@ enum API {
     static let origin = URL(string: "https://sguardo.ru")!
     static let basePath = ""
 
-    static let session: URLSession = {
+    private static let sessionBox = SessionBox {
         let c = URLSessionConfiguration.default
         c.httpCookieStorage = HTTPCookieStorage.shared
         c.httpCookieAcceptPolicy = .always
@@ -15,11 +15,12 @@ enum API {
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
         c.timeoutIntervalForRequest = 30
         c.waitsForConnectivity = false
+        Relay.apply(to: c)
         return URLSession(configuration: c)
-    }()
+    }
 
     /// Поток событий живёт в своей сессии: долгое соединение не занимает место обычных запросов и не страдает от их тайм-аутов.
-    static let live: URLSession = {
+    private static let liveBox = SessionBox {
         let c = URLSessionConfiguration.default
         c.httpCookieStorage = HTTPCookieStorage.shared
         c.httpCookieAcceptPolicy = .always
@@ -28,8 +29,15 @@ enum API {
         c.timeoutIntervalForRequest = 600
         c.timeoutIntervalForResource = 24 * 3600
         c.waitsForConnectivity = false
+        Relay.apply(to: c)
         return URLSession(configuration: c)
-    }()
+    }
+
+    static var session: URLSession { sessionBox.session }
+    static var live: URLSession { liveBox.session }
+
+    /// Прокси включили или выключили: новые запросы пойдут новым путём, зависшие снимаем.
+    static func reconnect() { sessionBox.renew(); liveBox.renew() }
 
     static func url(_ path: String, query: [URLQueryItem] = []) -> URL {
         var p = path.hasPrefix("/") ? path : "/" + path
@@ -172,7 +180,8 @@ func friendly(_ error: Error) -> String {
     let ns = error as NSError
     if ns.domain == NSURLErrorDomain {
         switch ns.code {
-        case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost: return "Нет интернета"
+        case NSURLErrorNotConnectedToInternet: return "Нет интернета"
+        case NSURLErrorNetworkConnectionLost: return "Связь прервалась"
         case NSURLErrorTimedOut: return "Сервер долго не отвечает"
         case NSURLErrorCancelled: return "Отменено"
         default: return "Сеть недоступна"

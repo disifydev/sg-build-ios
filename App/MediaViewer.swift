@@ -531,7 +531,7 @@ private struct VideoPage: View {
     private func setup() {
         guard player == nil, let url = API.media(item.raw), !item.raw.hasPrefix("fixture:") else { return }
         try? AVAudioSession.sharedInstance().setCategory(.playback)
-        let p = AVPlayer(playerItem: AVPlayerItem(asset: AVURLAsset(url: url, options: API.assetOptions(for: url))))
+        let p = AVPlayer(playerItem: AVPlayerItem(asset: API.asset(url)))
         let c = clock
         observer = p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak p] t in
             let now = t.seconds.isFinite ? t.seconds : 0

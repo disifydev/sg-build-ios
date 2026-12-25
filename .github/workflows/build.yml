@@ -51,6 +51,13 @@ jobs:
           xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
           echo "BUILD_NUMBER=$((BUILD_BASE + GITHUB_RUN_NUMBER))" >> $GITHUB_ENV
 
+      - name: Проверка прокси (сеть и плеер)
+        timeout-minutes: 5
+        run: |
+          swiftc -O App/Relay.swift tools/relay-check/main.swift -o relay-check 2>&1 | grep -E "error" ; [ -x relay-check ]
+          python3 tools/relay-check/server.py & S=$!; sleep 1
+          ./relay-check; R=$?; kill $S; exit $R
+
       - name: Сборка для симулятора
         run: |
           set -o pipefail
@@ -274,6 +281,16 @@ jobs:
       - name: Снимок 56-newchat (новый чат)
         timeout-minutes: 2
         run: bash tools/shot.sh 56-newchat -fixture -newchat
+
+      - name: Снимок 62-neterror (ошибка связи с кнопкой прокси)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 62-neterror -fixture -screen client -neterror
+      - name: Снимок 63-offline (кабинет не загрузился)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 63-offline -fixture -offline
+      - name: Снимок 64-more-bottom (прокси в «Ещё»)
+        timeout-minutes: 2
+        run: bash tools/shot.sh 64-more-bottom -fixture -screen profile -bottom
 
       # промо-кадры App Store не должны мешать загрузке в TestFlight: если зависнут, идём дальше
       - name: Снимки для App Store (6.9 дюйма)

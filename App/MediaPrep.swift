@@ -391,7 +391,15 @@ extension API {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         // фоновая сессия не берёт куки сама — кладём сессию в заголовок явно (только для своего сервера)
         for (k, v) in HTTPCookie.requestHeaderFields(with: cookies) { req.setValue(v, forHTTPHeaderField: k) }
-        let (d, status) = try await BackgroundUploads.shared.upload(req, file: file, progress: progress)
+        let d: Data, status: Int
+        if Relay.on {
+            // системная фоновая загрузка прокси не гарантирует — отправляем из приложения
+            req.timeoutInterval = 120
+            let (data, resp) = try await session.upload(for: req, fromFile: file, delegate: UploadProgress { progress(min(0.99, $0)) })
+            (d, status) = (data, (resp as? HTTPURLResponse)?.statusCode ?? 0)
+        } else {
+            (d, status) = try await BackgroundUploads.shared.upload(req, file: file, progress: progress)
+        }
         if status >= 400 { throw APIError(status: status, message: errorText(d, status: status)) }
         progress(1)
         return try decode(UploadResponse.self, d).attachment

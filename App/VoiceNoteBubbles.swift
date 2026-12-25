@@ -413,7 +413,7 @@ struct AudioBubble: View {
     private func loadDuration() async {
         if raw.hasPrefix("fixture:") { duration = 42; return }
         guard duration <= 0, let url else { return }
-        let asset = AVURLAsset(url: url, options: API.assetOptions(for: url))
+        let asset = API.asset(url)
         if let d = try? await asset.load(.duration), d.seconds.isFinite, d.seconds > 0 { duration = d.seconds }
     }
 
@@ -436,7 +436,7 @@ struct AudioBubble: View {
     private func ensurePlayer() {
         guard player == nil, let url, !raw.hasPrefix("fixture:") else { return }
         try? AVAudioSession.sharedInstance().setCategory(.playback)
-        let item = AVPlayerItem(asset: AVURLAsset(url: url, options: API.assetOptions(for: url)))
+        let item = AVPlayerItem(asset: API.asset(url))
         item.audioTimePitchAlgorithm = .timeDomain
         let p = AVPlayer(playerItem: item)
         player = p
@@ -534,7 +534,7 @@ final class ThumbCache {
             if raw.hasPrefix("fixture:") { return fixtureNoteImage() }
             if let data = try? Data(contentsOf: path), let img = UIImage(data: data) { return img }
             guard let url = API.media(raw) else { return nil }
-            let asset = AVURLAsset(url: url, options: API.assetOptions(for: url))
+            let asset = API.asset(url)
             let gen = AVAssetImageGenerator(asset: asset)
             gen.appliesPreferredTrackTransform = true
             gen.maximumSize = CGSize(width: 480, height: 480)
@@ -723,7 +723,7 @@ struct RoundNoteBubble: View {
     private func loadDuration() async {
         if raw.hasPrefix("fixture:") { duration = message.isOut ? 28 : 57; return }
         guard duration <= 0, let url = API.media(raw) else { return }
-        let asset = AVURLAsset(url: url, options: API.assetOptions(for: url))
+        let asset = API.asset(url)
         if let d = try? await asset.load(.duration), d.seconds.isFinite, d.seconds > 0 { duration = d.seconds }
     }
 
@@ -761,7 +761,7 @@ struct RoundNoteBubble: View {
         guard !raw.hasPrefix("fixture:"), let url = API.media(raw) else { return }
         if player == nil {
             try? AVAudioSession.sharedInstance().setCategory(.playback)
-            let item = AVPlayerItem(asset: AVURLAsset(url: url, options: API.assetOptions(for: url)))
+            let item = AVPlayerItem(asset: API.asset(url))
             let p = AVPlayer(playerItem: item)
             player = p
             observer = p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.05, preferredTimescale: 600), queue: .main) { t in

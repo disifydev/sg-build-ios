@@ -81,6 +81,8 @@ struct ProfileView: View {
                 }
                 .card().padding(.top, 24)
 
+                RelayCard().padding(.top, 24)
+
                 VStack(spacing: 0) {
                     NavRow(first: true, icon: "questionmark.circle.fill", color: Pal.blue, title: "Помощь") {
                         if let u = URL(string: "https://sguardo.ru/help") { UIApplication.shared.open(u) }
@@ -136,6 +138,23 @@ struct ProfileView: View {
         let c = store.classes.count, g = store.groups.count
         if c == 0 && g == 0 { return "" }
         return "\(c + g)"
+    }
+}
+
+/// Переключатель прокси. Один и тот же в «Ещё» и на пустом экране чатов, когда связи нет.
+struct RelayCard: View {
+    @Environment(Store.self) private var store
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ToggleRow(first: true, icon: "globe", color: Pal.blue, title: "Прокси",
+                      isOn: Binding(get: { store.relayOn }, set: { store.setRelay($0) }))
+                .card()
+                .accessibilityIdentifier("relay-toggle")
+            Text("Включи, если Sguardo не загружается или пишет «Сервер долго не отвечает». Связь пойдёт через сервер в Москве, переписка остаётся зашифрованной.")
+                .font(Typo.body(13)).foregroundStyle(Pal.fg2).padding(.horizontal, 16)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .multilineTextAlignment(.leading)
     }
 }
 

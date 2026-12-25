@@ -140,6 +140,13 @@ enum Fixture {
         ]
         s.lessonsWeek = Store.monday(of: now)
         s.phase = ProcessInfo.processInfo.arguments.contains("-login") ? .login : .ready
+        if ProcessInfo.processInfo.arguments.contains("-neterror") {
+            s.show("Сервер долго не отвечает", ok: false)
+        }
+        if ProcessInfo.processInfo.arguments.contains("-offline") {
+            s.state = .empty
+            s.lastError = "Сервер долго не отвечает"
+        }
         if ProcessInfo.processInfo.arguments.contains("-toast") {
             s.toast = Toast(text: "Метка «VIP» снята", ok: true, undo: {})
         }

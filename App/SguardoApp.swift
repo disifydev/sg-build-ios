@@ -226,7 +226,7 @@ struct ToastView: View {
                             haptic()
                             undo()
                         } label: {
-                            Text("Отменить").font(Typo.body(14, .semibold)).foregroundStyle(Pal.acc)
+                            Text(t.action).font(Typo.body(14, .semibold)).foregroundStyle(Pal.acc).lineLimit(1).fixedSize()
                                 .padding(.horizontal, 10).frame(height: 32).contentShape(Rectangle())
                         }
                         .buttonStyle(PressStyle())

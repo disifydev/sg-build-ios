@@ -87,15 +87,33 @@ struct LoginView: View {
             }
             .padding(16)
             .glassRect(30)
+            relayButton.padding(.top, 12)
             Text("Кабинет создаётся на sguardo.ru.\nВход той же почтой, что в веб-кабинете.")
                 .font(Typo.body(13))
                 .foregroundStyle(Pal.fg3)
                 .multilineTextAlignment(.center)
                 .lineSpacing(3)
-                .padding(.top, 16)
+                .padding(.top, 10)
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 16)
+    }
+
+    /// До «Ещё» без входа не дойти, поэтому прокси включается и здесь.
+    private var relayButton: some View {
+        Button {
+            haptic(); error = nil
+            withAnimation { store.setRelay(!store.relayOn) }
+        } label: {
+            HStack(spacing: 6) {
+                Image(icon: "globe").font(.system(size: 14, weight: .semibold))
+                Text(store.relayOn ? "Прокси включён · выключить" : "Не заходит? Включи прокси").font(Typo.body(14, .medium))
+            }
+            .foregroundStyle(store.relayOn ? Pal.acc : Pal.fg2)
+            .padding(.horizontal, 16).frame(height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityIdentifier("login-relay")
     }
 
     private var codeStep: some View {
@@ -150,6 +168,7 @@ struct LoginView: View {
                 Text("Отправить код ещё раз").font(Typo.body(15, .medium)).foregroundStyle(Pal.acc).frame(maxWidth: .infinity).frame(height: 44)
             }
             .padding(.top, 6)
+            relayButton.frame(maxWidth: .infinity)
             Spacer()
         }
         .padding(.horizontal, 16)
@@ -201,7 +220,7 @@ struct LoginView: View {
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     await store.didLogin()
                 } catch {
-                    withAnimation { self.error = friendly(error) }
+                    withAnimation { self.error = Relay.isCancel(error) ? nil : friendly(error) }
                     UINotificationFeedbackGenerator().notificationOccurred(.error)
                 }
             }
@@ -220,7 +239,7 @@ struct LoginView: View {
                 if resend { store.show("Новый код отправлен") }
                 withAnimation { step = 1 }
             } catch {
-                withAnimation { self.error = friendly(error) }
+                withAnimation { self.error = Relay.isCancel(error) ? nil : friendly(error) }
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
             }
         }
@@ -237,7 +256,7 @@ struct LoginView: View {
                 focus = nil
                 await store.didLogin()
             } catch {
-                withAnimation { self.error = friendly(error) }
+                withAnimation { self.error = Relay.isCancel(error) ? nil : friendly(error) }
                 code = ""
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
             }

@@ -46,6 +46,7 @@ struct Toast: Equatable {
     let ok: Bool
     /// «Отменить» сразу после действия (не показывается под экраном блокировки)
     var undo: (() -> Void)? = nil
+    var action = "Отменить"
 
     static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
 }
@@ -62,6 +63,8 @@ final class Store {
     var toast: Toast?
     var loading = false
     var lastError: String?
+    /// связь через прокси (Relay)
+    var relayOn = Relay.on
     var tab: Tab = .chats
     var chatsPath: [Route] = []
     var schedulePath: [Route] = []
@@ -336,7 +339,8 @@ final class Store {
             lastError = nil
             if PayBook.shared.server == nil { Task { await PayBook.shared.sync(self) } }
         } catch {
-            lastError = friendly(error)
+            // снято при переключении прокси: рядом уже идёт новый запрос
+            if !Relay.isCancel(error) { lastError = friendly(error) }
         }
         rerunIfPending()
     }
@@ -1003,6 +1007,26 @@ final class Store {
         }
     }
 
+    /// Прокси вкл/выкл: выбор запоминается на телефоне, связь сразу переподключается.
+    func setRelay(_ on: Bool) {
+        guard on != relayOn else { return }
+        relayOn = on
+        UserDefaults.standard.set(on, forKey: Relay.key)
+        guard !fixture else { return }
+        API.reconnect()
+        lastError = nil
+        toast = nil
+        guard phase == .ready else { return }
+        startLive()
+        Task {
+            await loadState(force: true)
+            if let e = lastError { show(e, ok: false) } else {
+                show(on ? "Прокси включён, связь есть" : "Прокси выключен, связь есть")
+                afterLogin()
+            }
+        }
+    }
+
     func setQuiet(_ on: Bool) {
         quietOn = on
         UserDefaults.standard.set(on, forKey: "quiet")
@@ -1084,11 +1108,26 @@ final class Store {
 
     func show(_ text: String, ok: Bool = true, undo: (() -> Void)? = nil) {
         // под экраном блокировки тост с действием не показываем
-        let action: (() -> Void)? = locked ? nil : undo
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { toast = Toast(text: text, ok: ok, undo: action) }
+        var action: (() -> Void)? = locked ? nil : undo
+        var title = "Отменить"
+        if !ok {
+            // запрос снят при переключении прокси — это не ошибка
+            if text == "Отменено" { return }
+            // связь рвётся: предлагаем прокси прямо из плашки (или выключить, если не помог)
+            if action == nil, !locked, Relay.hints.contains(text) {
+                let on = !relayOn
+                title = on ? "Включить прокси" : "Выключить прокси"
+                action = { [weak self] in self?.setRelay(on) }
+            }
+        }
+        if !ok, let t = toast, t.text == text, t.action == title {
+            // та же ошибка ещё раз: плашка остаётся одна, только держится дольше
+        } else {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { toast = Toast(text: text, ok: ok, undo: action, action: title) }
+        }
         if !ok { UINotificationFeedbackGenerator().notificationOccurred(.error) }
         toastTask?.cancel()
-        let wait: UInt64 = action == nil ? 2_600_000_000 : 5_000_000_000
+        let wait: UInt64 = action == nil ? 2_600_000_000 : (ok ? 5_000_000_000 : 8_000_000_000)
         toastTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: wait)
             if Task.isCancelled { return }

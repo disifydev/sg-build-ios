@@ -462,6 +462,10 @@ struct ChatsView: View {
                 VStack(spacing: 10) {
                     EyeView(size: 130)
                     Text(emptyText).font(Typo.body(15)).foregroundStyle(Pal.fg2).multilineTextAlignment(.center)
+                    // кабинет не загрузился: прокси и повтор прямо здесь, до «Ещё» идти не нужно
+                    if store.state.conversations.isEmpty, store.lastError != nil || store.relayOn {
+                        RelayCard().padding(.top, 14)
+                    }
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 48).padding(.horizontal, 32)
                 .listRowBackground(Color.clear)
