@@ -53,7 +53,11 @@ jobs:
           pick() { xcrun simctl list devices available | grep -E "$1" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/'; }
           UDID=$(pick '^ +iPhone 17 Pro Max \('); [ -n "$UDID" ] || UDID=$(pick '^ +iPhone')
           to() { perl -e 'alarm shift; exec @ARGV' "$@"; }
-          xcrun simctl boot "$UDID"; to 300 xcrun simctl bootstatus "$UDID" -b > /dev/null
+          # первое включение симулятора на новой машине бывает дольше пяти минут
+          xcrun simctl boot "$UDID" || true
+          to 900 xcrun simctl bootstatus "$UDID" -b > /dev/null || {
+            echo "симулятор не включился, пробую ещё раз"; to 60 xcrun simctl shutdown "$UDID" || true
+            xcrun simctl boot "$UDID" || true; to 600 xcrun simctl bootstatus "$UDID" -b > /dev/null || echo "симулятор так и не ответил"; }
           (cd src/apps/ios && to 1500 xcodebuild test -clonedSourcePackagesDirPath sp -project KsuApp.xcodeproj -scheme KsuApp -destination "id=$UDID" -derivedDataPath dd CODE_SIGNING_ALLOWED=NO > ../../../out/test.log 2>&1) && echo "тесты прошли" || echo "тесты не прошли"
           cp /tmp/ksu-real/*.png out/ 2> /dev/null || true
           xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
