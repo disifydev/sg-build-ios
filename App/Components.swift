@@ -226,7 +226,38 @@ struct SheetBox<Content: View>: View {
         .presentationDetents([.height(height)])
         .presentationDragIndicator(.visible)
         .modifier(SheetChrome())
-        
+        .sheetNotices()
+    }
+}
+
+extension View {
+    /// Ошибки внутри листа: общая плашка живёт под ним и не видна.
+    func sheetNotices() -> some View { modifier(SheetNotices()) }
+}
+
+struct SheetNotices: ViewModifier {
+    @Environment(Store.self) private var store
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .bottom) {
+            Group {
+                if store.locked {
+                    EmptyView()
+                } else if store.retryAsk {
+                    RetryPanel()
+                } else if let t = store.toast, !t.ok {
+                    HStack(spacing: 8) {
+                        Image(icon: "xmark").font(.system(size: 15, weight: .bold)).foregroundStyle(Pal.danger)
+                        Text(t.text).font(Typo.body(14)).foregroundStyle(Pal.fg).multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 13)
+                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Pal.card).shadow(color: .black.opacity(0.16), radius: 18, y: 6))
+                    .onTapGesture { withAnimation { store.toast = nil } }
+                }
+            }
+            .padding(.horizontal, 12).padding(.bottom, 12)
+            .transition(.opacity)
+        }
     }
 }
 

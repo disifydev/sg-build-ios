@@ -63,6 +63,15 @@ final class Store {
     var toast: Toast?
     var loading = false
     var lastError: String?
+    /// действие не дошло до сервера: ждём, повторить ли (плашка «Не сохранилось, нет связи»)
+    var retryAsk = false
+    @ObservationIgnored private var retryWaiters: [CheckedContinuation<Bool, Never>] = []
+    /// действие идёт дольше секунды: показываем «Сохраняю…»
+    var saving = false
+    @ObservationIgnored private var savingNow = 0
+    @ObservationIgnored private var savingTask: Task<Void, Never>?
+    /// оплаты, записанные повтором: ещё пару минут следим, не дошёл ли и первый запрос
+    @ObservationIgnored private var payWatch: [(mark: ActionMark, first: Bool, until: Date)] = []
     /// связь через прокси (Relay)
     var relayOn = Relay.on
     var tab: Tab = .chats
@@ -121,7 +130,10 @@ final class Store {
     var hintOff: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "hintOff") ?? [])
     var extraLabels: [String] = UserDefaults.standard.stringArray(forKey: "labels") ?? []
     var drafts: [String: String] = [:]
-    var dealDraft: [String: Int] = [:]
+    /// Введённые суммы: переживают перезапуск, пока оплата не записана.
+    var dealDraft: [String: Int] = UserDefaults.standard.dictionary(forKey: "dealDraft") as? [String: Int] ?? [:] {
+        didSet { if !fixture { UserDefaults.standard.set(dealDraft, forKey: "dealDraft") } }
+    }
     var pushOn: Bool = UserDefaults.standard.object(forKey: "push") as? Bool ?? false
     var quietOn: Bool = UserDefaults.standard.object(forKey: "quiet") as? Bool ?? true
     var faceOn: Bool = UserDefaults.standard.object(forKey: "face") as? Bool ?? false
@@ -220,6 +232,7 @@ final class Store {
         if ProcessInfo.processInfo.arguments.contains("-fixture") {
             fixture = true
             Fixture.apply(self)
+            if ProcessInfo.processInfo.arguments.contains("-acttest") { await ActTest.run(self) }
             return
         }
         #endif
@@ -281,8 +294,10 @@ final class Store {
             try? FileManager.default.removeItem(at: f)
         }
         let d = UserDefaults.standard
-        for k in ["pinned", "hintOff", "labels", "lastEmail", "push", "quiet", "face", "lessonSubject", "extraClasses"] { d.removeObject(forKey: k) }
+        for k in ["pinned", "hintOff", "labels", "lastEmail", "push", "quiet", "face", "lessonSubject", "extraClasses", "dealDraft"] { d.removeObject(forKey: k) }
         user = nil
+        answerRetry(false)
+        payWatch = []
         state = .empty
         account = nil
         fullHistory = [:]
@@ -368,6 +383,7 @@ final class Store {
         if !pendingRead.isEmpty {
             for i in s.conversations.indices where pendingRead.contains(s.conversations[i].id) { s.conversations[i].unread = 0 }
         }
+        checkDoublePay(s)
         if s == state { return true }
         if animated { withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) { state = s } }
         else { state = s }
@@ -396,23 +412,109 @@ final class Store {
     @discardableResult
     func act(_ body: [String: Any], ok: String? = nil) async -> Bool {
         if fixture { if let ok { show(ok) }; return true }
-        let my = nextTicket(), era = epoch
+        let era = epoch
+        let type = body["type"] as? String ?? ""
+        // «прочитано» уходит само, без нажатия: из-за него не спрашиваем
+        let asks = type != "read"
+        let mark = ActionMark(body, state)
+        let firstPay = !state.deals.contains { $0.contactId == body["contactId"] as? String && $0.status == "paid" }
+        if asks { savingStarted() }
+        defer { if asks { savingEnded() } }
+        var my = nextTicket()
         do {
-            let r = try await fetchState("/api/actions/", json: body)
-            guard era == epoch else { return false }
-            apply(r, ticket: my)
+            let done = try await resend(mark, send: { again in
+                my = self.nextTicket()
+                let via = again ? API.makeSession() : nil
+                defer { via?.finishTasksAndInvalidate() }
+                return try await self.fetchState("/api/actions/", json: body, timeout: ActionMark.slow.contains(type) ? nil : 10, via: via)
+            }, fresh: {
+                my = self.nextTicket()
+                let via = API.makeSession()
+                defer { via.finishTasksAndInvalidate() }
+                let (data, _) = try await API.send("GET", "/api/state/", timeout: 15, via: via)
+                return try await API.decodeOff(StateResponse.self, data).state
+            }, ask: { error in
+                guard asks, era == self.epoch else { return false }
+                // запрос сняло переключение прокси: повторяем сами
+                if Relay.isCancel(error) { return true }
+                return await self.askRetry()
+            })
+            guard era == epoch, let done else { return false }
+            if done.again, type == "pay" { payWatch.append((mark, firstPay, Date().addingTimeInterval(180))) }
+            apply(done.state, ticket: my)
             etag = nil
             if let ok { show(ok) }
             return true
         } catch {
+            guard era == epoch, !Relay.isCancel(error) else { return false }
             show(friendly(error), ok: false)
             return false
         }
     }
 
+    /// Нажатие не дошло: держим его, пока человек не выберет «Повторить», «Включить прокси» или не закроет плашку.
+    private func askRetry() async -> Bool {
+        toastTask?.cancel()
+        toast = nil
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
+        return await withCheckedContinuation { c in
+            retryWaiters.append(c)
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { retryAsk = true }
+        }
+    }
+
+    /// Ответ на плашку: повторить всё, что не дошло, или отказаться.
+    func answerRetry(_ go: Bool) {
+        let w = retryWaiters
+        retryWaiters = []
+        if retryAsk { withAnimation(.easeOut(duration: 0.2)) { retryAsk = false } }
+        // повтор виден сразу, без паузы в секунду
+        if go, !w.isEmpty { withAnimation { saving = true } }
+        w.forEach { $0.resume(returning: go) }
+    }
+
+    /// «Включить прокси» (или выключить, если не помог) и повторить.
+    func retryWithRelay() { setRelay(!relayOn) }
+
+    private func savingStarted() {
+        savingNow += 1
+        guard savingNow == 1 else { return }
+        savingTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard let self, !Task.isCancelled, self.savingNow > 0 else { return }
+            withAnimation { self.saving = true }
+        }
+    }
+
+    private func savingEnded() {
+        savingNow -= 1
+        guard savingNow <= 0 else { return }
+        savingNow = 0
+        savingTask?.cancel()
+        if saving { withAnimation { saving = false } }
+    }
+
+    /// Первый запрос может дойти уже после повтора. Тогда оплат две: говорим об этом и даём убрать лишнюю.
+    private func checkDoublePay(_ s: AppState) {
+        payWatch.removeAll { $0.until < Date() }
+        guard let i = payWatch.firstIndex(where: { $0.mark.paid(in: s).count > 1 }) else { return }
+        let w = payWatch.remove(at: i)
+        guard let extra = w.mark.paid(in: s).last else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            self.show("Оплата записалась дважды", ok: false, undo: { [weak self] in
+                Task { @MainActor in
+                    guard let self, await self.act(["type": "removeDeal", "id": extra.id]) else { return }
+                    if w.first, let paid = self.folder(key: "paid") { await self.act(["type": "move", "contactId": extra.contactId, "folderId": paid.id]) }
+                    self.show("Лишняя оплата убрана")
+                }
+            }, title: "Убрать")
+        }
+    }
+
     /// Запрос, который возвращает весь кабинет: разбор ответа не на главном потоке.
-    func fetchState(_ path: String, json: [String: Any], timeout: TimeInterval? = nil) async throws -> AppState {
-        let (data, _) = try await API.send("POST", path, json: json, timeout: timeout)
+    func fetchState(_ path: String, json: [String: Any], timeout: TimeInterval? = nil, via: URLSession? = nil) async throws -> AppState {
+        let (data, _) = try await API.send("POST", path, json: json, timeout: timeout, via: via)
         return try await API.decodeOff(ActionResponse.self, data).state
     }
 
@@ -649,12 +751,17 @@ final class Store {
     @discardableResult
     func perform(_ bodies: [[String: Any]], contactId: String, ok: String) async -> Bool {
         let before = state
+        let oldFolder: String? = contact(contactId)?.folderId
         if !fixture, let f = bodies.first(where: { $0["type"] as? String == "move" })?["folderId"] as? String { moveLocally([contactId], to: f) }
         var done = 0
         for b in bodies {
             if await act(b) { done += 1 } else { break }
         }
-        if done < bodies.count { await loadState(force: true) }
+        if done < bodies.count {
+            // не сохранилось: папку на экране возвращаем сразу, не дожидаясь связи
+            if done == 0, let oldFolder, contact(contactId)?.folderId != oldFolder { moveLocally([contactId], to: oldFolder) }
+            Task { await loadState(force: true) }
+        }
         guard done > 0 else { return false }
         let undo = Store.undoActions(before: before, after: state, contactId: contactId)
         if undo.isEmpty || fixture {
@@ -772,7 +879,11 @@ final class Store {
         for cid in todo {
             if await act(["type": "move", "contactId": cid, "folderId": folderId]) { done.append(cid) } else { break }
         }
-        if done.count < todo.count { await loadState(force: true) }
+        if done.count < todo.count {
+            // кого не переложили, сразу возвращаем на место
+            for cid in todo where !done.contains(cid) { if let f = before[cid] { moveLocally([cid], to: f) } }
+            Task { await loadState(force: true) }
+        }
         guard !done.isEmpty else { return false }
         var back: [[String: Any]] = []
         for cid in done {
@@ -1018,6 +1129,12 @@ final class Store {
         toast = nil
         guard phase == .ready else { return }
         startLive()
+        // есть недошедшие действия: повторяем их новым путём, итог покажут они сами
+        if !retryWaiters.isEmpty {
+            answerRetry(true)
+            afterLogin()
+            return
+        }
         Task {
             await loadState(force: true)
             if let e = lastError { show(e, ok: false) } else {
@@ -1106,10 +1223,12 @@ final class Store {
 
     // MARK: - тосты
 
-    func show(_ text: String, ok: Bool = true, undo: (() -> Void)? = nil) {
+    func show(_ text: String, ok: Bool = true, undo: (() -> Void)? = nil, title: String = "Отменить") {
         // под экраном блокировки тост с действием не показываем
         var action: (() -> Void)? = locked ? nil : undo
-        var title = "Отменить"
+        var title = title
+        // уже висит «Не сохранилось, нет связи»: вторая плашка про то же не нужна
+        if !ok, retryAsk, Relay.hints.contains(text) || text == "Нет интернета" { return }
         if !ok {
             // запрос снят при переключении прокси — это не ошибка
             if text == "Отменено" { return }
