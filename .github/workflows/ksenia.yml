@@ -11,7 +11,7 @@ permissions:
 jobs:
   shots:
     if: "!contains(github.event.head_commit.message, '[phone]')"
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 90
     env:
       BUNDLE: ru.bogdanchikova.app
@@ -99,7 +99,7 @@ jobs:
           git push -q -f "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" "r:ksenia-report-$GITHUB_JOB"
   phone:
     if: "!contains(github.event.head_commit.message, '[shots]')"
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       CONF: ${{ contains(github.event.head_commit.message, '[live]') && 'Live' || 'Release' }}
