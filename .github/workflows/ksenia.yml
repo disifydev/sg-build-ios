@@ -175,16 +175,18 @@ jobs:
           xcodebuild -exportArchive -archivePath a.xcarchive -exportOptionsPlist e.plist -exportPath ipa > ../../../out/e.log 2>&1 || { echo "экспорт не удался"; exit 1; }
           F=$(/usr/libexec/PlistBuddy -c "Print :UIDeviceFamily" a.xcarchive/Products/Applications/KsuApp.app/Info.plist | tr -dc '0-9')
           [ "$F" = 1 ] || { echo "собрано не только для iPhone: $F"; exit 1; }
+          codesign -d --entitlements :- a.xcarchive/Products/Applications/KsuApp.app 2> /dev/null | tr -d '\n\t ' | grep -q '<key>aps-environment</key><string>production</string>' || { echo "ошибок подписи: нет права на уведомления"; exit 1; }
           echo "подписано, сборка $GITHUB_RUN_NUMBER, $CONF, только iPhone"
+      # с пометкой [hold] сборка только подписывается и проверяется, в TestFlight не уходит
       - name: Загрузка в TestFlight
-        if: env.APP == '1'
+        if: env.APP == '1' && !contains(github.event.head_commit.message, '[hold]')
         run: |
           xcrun altool --upload-app -f src/apps/ios/ipa/*.ipa -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" > out/up.log 2>&1 || true
           # код возврата altool врёт: при отказе он тоже 0
           ! grep -qiE "UPLOAD FAILED|ERROR:" out/up.log && grep -qiE "UPLOAD SUCCEEDED|No errors uploading" out/up.log && echo "загружено" || {
             echo "не загружено: $(grep -oE 'ITMS-[0-9]+|\(-?[0-9]{4,}\)' out/up.log | sort -u | tr '\n' ' ')"; exit 1; }
       - name: Обработка у Apple
-        if: env.APP == '1'
+        if: env.APP == '1' && !contains(github.event.head_commit.message, '[hold]')
         env:
           ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
         run: '"$RUNNER_TEMP/v/bin/python" src/apps/ci/apple.py wait "$GITHUB_RUN_NUMBER"'
